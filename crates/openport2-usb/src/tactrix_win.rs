@@ -91,7 +91,7 @@ mod win_impl {
                 ptr::null_mut(),
                 DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
             );
-            if hdev == INVALID_HANDLE_VALUE {
+            if hdev == INVALID_HANDLE_VALUE as isize || hdev == 0 {
                 return paths;
             }
 
