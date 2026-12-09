@@ -251,8 +251,17 @@ fn cli_setup_dry_run_and_selftest_offline_pass() {
     assert_eq!(rv["data"]["dry_run"], true);
     assert_eq!(rv["data"]["mode"], "restore");
 
+    let trace_path = std::env::temp_dir().join(format!("openport2-selftest-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&trace_path);
+
     let st = Command::new(bin())
-        .args(["--json", "selftest", "--offline"])
+        .args([
+            "--json",
+            "selftest",
+            "--offline",
+            "--trace",
+            trace_path.to_str().unwrap(),
+        ])
         .output()
         .unwrap();
     assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
@@ -260,4 +269,29 @@ fn cli_setup_dry_run_and_selftest_offline_pass() {
     assert_eq!(tv["ok"], true);
     assert_eq!(tv["data"]["all_passed"], true);
     assert!(tv["data"]["passed"].as_u64().unwrap() >= 7);
+    let trace_contents = std::fs::read_to_string(&trace_path).expect("selftest --trace file should exist");
+    assert!(trace_contents.contains("\"dir\":\"tx\""), "trace should contain TX records");
+    let _ = std::fs::remove_file(&trace_path);
+}
+
+#[test]
+fn cli_obd_pid_accepts_bare_hex_and_prefixed_hex_and_version_matches() {
+    for pid_arg in ["0c", "0x0c"] {
+        let out = Command::new(bin())
+            .args(["--transport", "mock", "--json", "obd", "pid", "--pid", pid_arg])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "pid={pid_arg}: {}", String::from_utf8_lossy(&out.stdout));
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["data"]["name"], "engine_rpm");
+    }
+
+    let ver = Command::new(bin()).arg("--version").output().unwrap();
+    assert!(ver.status.success());
+    let ver_str = String::from_utf8_lossy(&ver.stdout);
+    assert!(
+        ver_str.contains(env!("CARGO_PKG_VERSION")),
+        "unexpected --version output: {ver_str}"
+    );
 }

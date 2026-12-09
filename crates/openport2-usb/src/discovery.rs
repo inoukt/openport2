@@ -35,10 +35,41 @@ pub fn is_openport2_vid_pid(vid: u16, pid: u16) -> bool {
 /// `cdc_acm` on Linux, `AppleUSBCDC` on macOS), direct USB (`nusb` / `winusb.sys` / `usbfs`),
 /// and Windows original Tactrix `openport.sys` driver (when loaded).
 pub fn discover_all() -> Vec<DiscoveredDevice> {
-    let mut found = Vec::new();
-    found.extend(discover_serial());
-    found.extend(discover_usb_bulk());
-    found.extend(crate::tactrix_win::discover_tactrix_driver());
+    let mut serial = discover_serial();
+    let usb = discover_usb_bulk();
+    let tactrix = crate::tactrix_win::discover_tactrix_driver();
+
+    // On Windows, serialport extracts serial_number from PnP DeviceInstanceId which truncates
+    // Tactrix serials containing `$` (e.g. `TAo$byMP` -> `TAO`). When an unambiguous matching
+    // USB descriptor is present, fill in the full exact serial string.
+    for s in &mut serial {
+        let matching_usb: Vec<&str> = usb
+            .iter()
+            .filter(|u| u.vid == s.vid && u.pid == s.pid)
+            .filter_map(|u| u.serial_number.as_deref())
+            .filter(|sn| !sn.is_empty())
+            .collect();
+        if let Some(ref cur) = s.serial_number {
+            let cur_lower = cur.to_ascii_lowercase();
+            let prefix_matches: Vec<&str> = matching_usb
+                .iter()
+                .copied()
+                .filter(|sn| {
+                    sn.len() > cur.len() && sn.to_ascii_lowercase().starts_with(&cur_lower)
+                })
+                .collect();
+            if prefix_matches.len() == 1 {
+                s.serial_number = Some(prefix_matches[0].to_string());
+            }
+        } else if matching_usb.len() == 1 {
+            s.serial_number = Some(matching_usb[0].to_string());
+        }
+    }
+
+    let mut found = Vec::with_capacity(serial.len() + usb.len() + tactrix.len());
+    found.extend(serial);
+    found.extend(usb);
+    found.extend(tactrix);
     found
 }
 

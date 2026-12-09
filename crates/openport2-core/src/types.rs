@@ -328,6 +328,9 @@ pub enum OpenPortError {
     #[error("channel {0} not found or closed")]
     InvalidChannel(u32),
 
+    #[error("channel state error: {0}")]
+    ChannelState(String),
+
     #[error("safety guardrail blocked operation: {0}")]
     SafetyViolation(String),
 
@@ -378,7 +381,8 @@ impl OpenPortError {
             Self::SafetyViolation(_) => 5,
             Self::ChannelLimitExceeded
             | Self::UnsupportedProtocol(_)
-            | Self::InvalidChannel(_) => 6,
+            | Self::InvalidChannel(_)
+            | Self::ChannelState(_) => 6,
         }
     }
 }

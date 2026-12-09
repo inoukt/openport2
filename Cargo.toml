@@ -11,17 +11,17 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.7"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-openport2-core = { path = "crates/openport2-core", version = "0.1.0" }
-openport2-usb = { path = "crates/openport2-usb", version = "0.1.0" }
-openport2-addon = { path = "crates/openport2-addon", version = "0.1.0" }
-openport2-addon-subaru = { path = "crates/openport2-addon-subaru", version = "0.1.0" }
-openport2-addon-ford = { path = "crates/openport2-addon-ford", version = "0.1.0" }
-openport2-daemon = { path = "crates/openport2-daemon", version = "0.1.0" }
+openport2-core = { path = "crates/openport2-core", version = "0.1.7" }
+openport2-usb = { path = "crates/openport2-usb", version = "0.1.7" }
+openport2-addon = { path = "crates/openport2-addon", version = "0.1.7" }
+openport2-addon-subaru = { path = "crates/openport2-addon-subaru", version = "0.1.7" }
+openport2-addon-ford = { path = "crates/openport2-addon-ford", version = "0.1.7" }
+openport2-daemon = { path = "crates/openport2-daemon", version = "0.1.7" }
 
 clap = { version = "4.5", features = ["derive", "env"] }
 hex = "0.4"

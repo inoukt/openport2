@@ -505,6 +505,17 @@ fn parse_u8_auto(s: &str) -> Result<u8> {
     u8::try_from(v).map_err(|_| OpenPortError::InvalidArgument(format!("u8 overflow: `{s}`")))
 }
 
+/// Parse an OBD-II Mode 01 PID in hex (accepts both bare `0c` and prefixed `0x0c`, matching `log --pids`).
+fn parse_pid_hex(s: &str) -> Result<u8> {
+    let trimmed = s.trim();
+    let hex_s = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    u8::from_str_radix(hex_s, 16)
+        .map_err(|e| OpenPortError::InvalidArgument(format!("invalid hex PID `{s}`: {e}")))
+}
+
 fn open_device(cli: &Cli) -> Result<OpenPort2> {
     let transport = open_transport(cli.transport.into(), cli.device.as_deref())?;
     let policy = SafetyPolicy {
@@ -669,7 +680,13 @@ fn run(cli: &Cli, registry: &AddonRegistry) -> Result<()> {
             } else {
                 SelftestMode::Auto
             };
-            let report = run_selftest(mode, cli.device.as_deref(), ecu.as_deref(), registry);
+            let report = run_selftest(
+                mode,
+                cli.device.as_deref(),
+                ecu.as_deref(),
+                cli.trace.as_deref(),
+                registry,
+            );
             let val = serde_json::to_value(&report).unwrap();
             emit_ok(cli, val, |_| {
                 println!(
@@ -1001,7 +1018,7 @@ fn run(cli: &Cli, registry: &AddonRegistry) -> Result<()> {
                 Ok(())
             }
             ObdCmd::Pid { pid, baud } => {
-                let pid_num = parse_u8_auto(pid)?;
+                let pid_num = parse_pid_hex(pid)?;
                 let mut dev = open_device(cli)?;
                 let sample = obd2::read_pid(&mut dev, *baud, pid_num)?;
                 let val = serde_json::to_value(&sample).unwrap();

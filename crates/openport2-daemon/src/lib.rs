@@ -500,10 +500,16 @@ impl DaemonClient {
             .map_err(|e| OpenPortError::Protocol(format!("decode RPC response: {e}")))?;
 
         if let Some(err) = resp.error {
-            return Err(OpenPortError::Protocol(format!(
-                "session RPC error ({}): {}",
-                err.code, err.message
-            )));
+            return Err(match err.code {
+                2 => OpenPortError::InvalidArgument(err.message),
+                3 => OpenPortError::Io(err.message),
+                5 => OpenPortError::SafetyViolation(err.message),
+                6 => OpenPortError::ChannelState(err.message),
+                _ => OpenPortError::Protocol(format!(
+                    "session RPC error ({}): {}",
+                    err.code, err.message
+                )),
+            });
         }
         Ok(resp.result.unwrap_or(Value::Null))
     }
@@ -536,6 +542,16 @@ mod tests {
 
         let status = DaemonClient::call(&session, "session.status", json!({})).unwrap();
         assert_eq!(status["session"], session);
+
+        // Open 3 concurrent channels and verify 4th channel preserves exit code 6
+        let c1 = DaemonClient::call(&session, "channel.open", json!({"protocol": 5, "baud": 500000})).unwrap();
+        let c2 = DaemonClient::call(&session, "channel.open", json!({"protocol": 6, "baud": 500000})).unwrap();
+        let c3 = DaemonClient::call(&session, "channel.open", json!({"protocol": 3, "baud": 4800})).unwrap();
+        let err4 = DaemonClient::call(&session, "channel.open", json!({"protocol": 4, "baud": 10400})).unwrap_err();
+        assert_eq!(err4.exit_code(), 6, "expected exit code 6, got {err4:?}");
+        for ch in [c1["channel_id"].as_u64().unwrap(), c2["channel_id"].as_u64().unwrap(), c3["channel_id"].as_u64().unwrap()] {
+            DaemonClient::call(&session, "channel.close", json!({"channel_id": ch})).unwrap();
+        }
 
         let shut = DaemonClient::call(&session, "session.shutdown", json!({})).unwrap();
         assert_eq!(shut["shutting_down"], true);

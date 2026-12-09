@@ -12,12 +12,13 @@ use openport2_addon::workflow::{flash_rom_uds, read_rom_uds, sha256_hex};
 use openport2_addon::AddonRegistry;
 use openport2_core::{
     MockEcuProfile, MockTransport, ObdPin, OpenPort2, ProtocolId, SafetyPolicy, VoltageSpec,
-    WireEncoder,
+    WireEncoder, WireTracer,
 };
 use openport2_daemon::{serve_session, DaemonClient};
 use openport2_usb::{discover_all, open_transport, run_doctor, TransportMode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -76,6 +77,7 @@ pub fn run_selftest(
     mode: SelftestMode,
     device_hint: Option<&str>,
     ecu_probe: Option<&str>,
+    trace_path: Option<&Path>,
     registry: &AddonRegistry,
 ) -> SelftestReport {
     let start = Instant::now();
@@ -89,11 +91,12 @@ pub fn run_selftest(
     };
 
     if run_offline {
-        cases.extend(offline_suite(registry));
+        let offline_trace = if run_hw { None } else { trace_path };
+        cases.extend(offline_suite(registry, offline_trace));
     }
 
     if run_hw {
-        cases.extend(hardware_suite(device_hint, ecu_probe, registry));
+        cases.extend(hardware_suite(device_hint, ecu_probe, trace_path, registry));
     } else if mode == SelftestMode::Auto {
         cases.push(SelftestCase {
             name: "hardware_autodetect".into(),
@@ -117,12 +120,16 @@ pub fn run_selftest(
     }
 }
 
-fn offline_suite(registry: &AddonRegistry) -> Vec<SelftestCase> {
+fn offline_suite(registry: &AddonRegistry, trace_path: Option<&Path>) -> Vec<SelftestCase> {
     let mut out = Vec::new();
 
     out.push(run_case("wire_identify_and_vbatt", "offline", || {
         let mock = MockTransport::new(MockEcuProfile::GenericUds);
-        let mut dev = OpenPort2::open(Box::new(mock), SafetyPolicy::default())
+        let tracer = match trace_path {
+            Some(p) => Some(WireTracer::open(p).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        let mut dev = OpenPort2::open_with_tracer(Box::new(mock), SafetyPolicy::default(), tracer)
             .map_err(|e| e.to_string())?;
         let fw = dev.firmware_version().to_string();
         let mv = dev.read_vbatt_mv().map_err(|e| e.to_string())?;
@@ -297,6 +304,7 @@ fn offline_suite(registry: &AddonRegistry) -> Vec<SelftestCase> {
 fn hardware_suite(
     device_hint: Option<&str>,
     ecu_probe: Option<&str>,
+    trace_path: Option<&Path>,
     registry: &AddonRegistry,
 ) -> Vec<SelftestCase> {
     let mut out = Vec::new();
@@ -325,7 +333,12 @@ fn hardware_suite(
     out.push(run_case("cable_open_and_identify", "hardware", || {
         let transport =
             open_transport(TransportMode::Auto, device_hint).map_err(|e| e.to_string())?;
-        let dev = OpenPort2::open(transport, SafetyPolicy::default()).map_err(|e| e.to_string())?;
+        let tracer = match trace_path {
+            Some(p) => Some(WireTracer::open(p).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        let dev = OpenPort2::open_with_tracer(transport, SafetyPolicy::default(), tracer)
+            .map_err(|e| e.to_string())?;
         let summary = format!(
             "transport={} ({}), fw={}",
             dev.transport_name(),
