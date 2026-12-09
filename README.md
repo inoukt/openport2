@@ -1,6 +1,12 @@
 # openport2 — Direct Tactrix OpenPort 2.0 Gateway, SDK & CLI
 
-A **pure-Rust**, cross-platform direct Tactrix OpenPort 2.0 hardware gateway (`openport2`) built for **humans**, **AI agents**, and **reusable automotive apps** (flashing, reading, logging, diagnostics) — with **zero blocked kernel drivers on Windows 11**.
+A **pure-Rust**, cross-platform direct Tactrix OpenPort 2.0 hardware gateway (`openport2`) built for **humans**, **AI agents**, and **reusable automotive apps** (flashing, reading, logging, diagnostics) — verified live on **Windows 11 (`usbser.sys`, firmware `1.17.4877`, Secure Boot & Core Isolation ON)**.
+
+| Audience | Start Here |
+| :--- | :--- |
+| **Vehicle / Tuning Users** (Win 10/11, Linux, macOS) | [User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md) |
+| **AI Agents** (CLI `--json`, MCP, safety tiers, exit codes) | [Agent Operating Manual (`AGENTS.md`)](AGENTS.md) |
+| **App & Protocol Add-On Developers** (Rust, Python/IPC, TOML, plugins) | [App & Add-On Dev Guide (`docs/APP_AND_ADDON_DEV.md`)](docs/APP_AND_ADDON_DEV.md) |
 
 ---
 
