@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  build-core:
     strategy:
       fail-fast: false
       matrix:
@@ -18,15 +18,9 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact: openport2-windows-x86_64.zip
-            ext: .exe
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: openport2-linux-x86_64.tar.gz
-            ext: ""
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact: openport2-macos-aarch64.tar.gz
-            ext: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +37,7 @@ jobs:
           RUSTFLAGS: "-C target-feature=+crt-static"
         run: cargo build --release --target ${{ matrix.target }} -p openport2-cli
 
-      - name: Build release binary (Unix)
+      - name: Build release binary (Linux)
         if: matrix.os != 'windows-latest'
         run: cargo build --release --target ${{ matrix.target }} -p openport2-cli
 
@@ -58,7 +52,7 @@ jobs:
           Copy-Item scripts/setup-and-test.ps1 dist/
           Compress-Archive -Path dist/* -DestinationPath ${{ matrix.artifact }} -Force
 
-      - name: Package Unix release tarball
+      - name: Package Linux release tarball
         if: matrix.os != 'windows-latest'
         run: |
           mkdir -p dist
@@ -74,7 +68,7 @@ jobs:
           path: ${{ matrix.artifact }}
 
   publish:
-    needs: build
+    needs: build-core
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -93,3 +87,28 @@ jobs:
             -R "${{ github.repository }}" \
             --title "${GITHUB_REF_NAME}" \
             --generate-notes
+
+  build-macos:
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - name: Build release binary (macOS)
+        run: cargo build --release --target aarch64-apple-darwin -p openport2-cli
+      - name: Package & upload macOS tarball
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          cp target/aarch64-apple-darwin/release/openport2 dist/
+          cp README.md dist/
+          cp -r addons dist/
+          cp scripts/setup-and-test.sh dist/
+          tar -czf openport2-macos-aarch64.tar.gz -C dist .
+          gh release upload "${GITHUB_REF_NAME}" openport2-macos-aarch64.tar.gz \
+            -R "${{ github.repository }}" \
+            --clobber
