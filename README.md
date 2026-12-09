@@ -13,35 +13,42 @@ Instead, it talks directly to the OpenPort 2.0 wire protocol through **Microsoft
 1. **CDC-ACM Serial (`usbser.sys`, default)** — Once blocked `openport.sys` is removed, Windows 10/11 automatically binds `usbser.sys` as a standard COM port with zero driver installs. On Linux (`/dev/ttyACM*`) and macOS (`/dev/cu.usbmodem*`) it also works natively with no sudo.
 2. **Direct USB Bulk (`winusb.sys` via pure-Rust `nusb`)** — Zero C dependencies (`libusb-1.0.dll` not needed). Supports both `0403:CC4D` (no SD card) and `0403:CC4C` (with microSD card — claims CDC data Interface 1 only, leaving Interface 2 USB Mass Storage untouched!).
 
-## One-Command Automated Setup & Testing
+## One-Command Automated Setup & Testing (Windows 10, Windows 11, Linux, macOS)
 
-### Windows 11 (PowerShell)
+### Zero-Clone One-Liners (Downloads Prebuilt Binary, Fixes Drivers Automatically & Self-Tests)
+
+**Windows 10 & Windows 11 (PowerShell):**
 ```powershell
-# Automated: check/install Rust, run clippy + unit/E2E tests, build static-CRT openport2.exe,
-# install to %LOCALAPPDATA%\openport2\bin (added to PATH), run doctor & offline selftest:
-.\scripts\setup-and-test.ps1
+irm https://raw.githubusercontent.com/inoukt/openport2/main/scripts/install.ps1 | iex
+```
+*Automatically detects Windows 10 vs Windows 11, installs portable static-CRT `openport2.exe` to `%LOCALAPPDATA%\openport2\bin` (on `PATH`), detects & removes blocked/legacy `openport.sys` (Code 39 / Code 52) via UAC so Microsoft inbox `usbser.sys` binds cleanly (Secure Boot & Core Isolation stay ON), and runs `openport2 selftest` (offline + live cable if plugged in).*
 
-# Also automatically remove blocked legacy openport.sys (Code 39) -> inbox usbser.sys
-# and run live read-only hardware verification against your plugged-in cable:
-.\scripts\setup-and-test.ps1 -SetupDriver -Hardware
+**Linux & macOS:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/inoukt/openport2/main/scripts/install.sh | bash
 ```
 
-### Linux & macOS
-```bash
-# Automated build, install (~/.local/bin/openport2), clippy, workspace tests & offline selftest:
-./scripts/setup-and-test.sh
+### From a Cloned Repo (Auto-Builds if Toolchain Present, Else Uses Prebuilt Release)
 
-# Also install Linux udev rules (0403:CC4D & 0403:CC4C) and test a plugged-in cable:
+**Windows 10 & Windows 11:**
+```powershell
+.\scripts\setup-and-test.ps1                 # Auto-detects Win10/11, auto-fixes driver if Code 39, auto-tests cable if plugged in
+.\scripts\setup-and-test.ps1 -Hardware       # Require live physical cable verification
+.\scripts\setup-and-test.ps1 -InstallBuildTools  # Optional: install VS C++ Build Tools & compile locally
+```
+
+**Linux & macOS:**
+```bash
+./scripts/setup-and-test.sh                  # Auto-builds or downloads, installs, runs doctor & selftest
 ./scripts/setup-and-test.sh --setup-driver --hardware
 ```
 
 ### Built-In CLI Automation (`setup` & `selftest`)
 ```bash
 openport2 setup                       # Safe dry-run preview of OS driver/udev changes
-openport2 setup --apply               # Apply Win11 inbox usbser.sys fix or Linux udev rules
-openport2 selftest --offline          # Run full virtual-ECU + IPC + safety self-test suite
-openport2 selftest --hardware         # Run read-only live cable verification (doctor -> ati -> vbatt -> CAN)
-openport2 selftest --hardware --ecu ford   # Include live read-only ECU probe (generic|subaru|ford)
+openport2 setup --apply               # Auto-elevates on Win10/11 (usbser.sys) or installs Linux udev rules
+openport2 selftest                    # Runs offline suite + automatically runs hardware suite if cable is plugged in
+openport2 selftest --hardware --ecu ford   # Require live cable + read-only ECU probe (generic|subaru|ford)
 ```
 
 ---

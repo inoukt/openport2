@@ -97,36 +97,63 @@ fn run_windows_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
                 });
                 return;
             }
-            match Command::new("powershell")
+            // Check if current process is elevated; if not, launch elevated PowerShell automatically via UAC.
+            let is_admin = Command::new("powershell")
                 .args([
                     "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    script_path.to_str().unwrap_or_default(),
+                    "-Command",
+                    "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
                 ])
                 .output()
-            {
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+
+            let run_result = if is_admin {
+                Command::new("powershell")
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        script_path.to_str().unwrap_or_default(),
+                    ])
+                    .output()
+            } else {
+                let elev_cmd = format!(
+                    "$p = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{}' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+                    script_path.display().to_string().replace('\'', "''")
+                );
+                Command::new("powershell")
+                    .args(["-NoProfile", "-Command", &elev_cmd])
+                    .output()
+            };
+
+            match run_result {
                 Ok(out) if out.status.success() => {
+                    let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
                     steps.push(SetupStep {
-                        name: "win11_usbser_switch".into(),
+                        name: "win_usbser_switch".into(),
                         status: "ok".into(),
-                        detail: String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                        detail: if msg.is_empty() {
+                            "Removed legacy Tactrix/OpenPort driver packages and rescanned PnP for Microsoft inbox usbser.sys (elevated).".into()
+                        } else {
+                            msg
+                        },
                     });
                 }
                 Ok(out) => {
                     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
                     steps.push(SetupStep {
-                        name: "win11_usbser_switch".into(),
+                        name: "win_usbser_switch".into(),
                         status: "error".into(),
                         detail: format!(
-                            "PowerShell script failed (ensure Administrator terminal): {err}"
+                            "Windows driver switch failed (UAC cancelled or error): {err}"
                         ),
                     });
                 }
                 Err(e) => {
                     steps.push(SetupStep {
-                        name: "win11_usbser_switch".into(),
+                        name: "win_usbser_switch".into(),
                         status: "error".into(),
                         detail: format!("failed to launch PowerShell: {e}"),
                     });

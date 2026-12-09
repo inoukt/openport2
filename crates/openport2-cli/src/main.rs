@@ -594,7 +594,8 @@ fn run(cli: &Cli, registry: &AddonRegistry) -> Result<()> {
             let val = serde_json::to_value(&report).unwrap();
             emit_ok(cli, val, |_| {
                 println!(
-                    "OpenPort 2.0 Doctor — {}/{} — status: {}",
+                    "OpenPort 2.0 Doctor — {} ({}/{}) — status: {}",
+                    report.os_detail,
                     report.os,
                     report.arch,
                     report.overall_status.to_uppercase()
