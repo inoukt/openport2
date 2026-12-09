@@ -1,0 +1,26 @@
+id = "ford-hscan-profile"
+name = "Ford HS-CAN PCM (UDS ISO 15765)"
+make = "Ford"
+description = "Declarative starter profile for Ford HS-CAN PCMs over ISO 15765 UDS (500 kbps)"
+protocol = "iso15765"
+baud = 500000
+tx_id = 2016   # 0x7E0
+rx_id = 2024   # 0x7E8
+extended_29bit = false
+min_flash_vbatt_mv = 12400
+
+[dids]
+vin = "0xF190"
+strategy_id = "0xF188"
+hardware_part = "0xF113"
+cvn = "0xF124"
+
+[[rom_regions]]
+name = "pcm_calibration_sample"
+start_address = 0
+length = 4096
+
+notes = [
+    "Legacy Ford EEC-V / pre-CAN PCMs require 18V FEPS on OBD Pin 13 (`openport2 --allow-vprog addon run ford feps --args '{\"state\":\"on\"}'`).",
+    "Modern HS-CAN Ford PCMs use UDS 0x27 SecurityAccess + Secondary Bootloader (SBL) before flash writes."
+]

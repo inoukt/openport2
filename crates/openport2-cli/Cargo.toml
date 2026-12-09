@@ -1,0 +1,26 @@
+[package]
+name = "openport2-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Direct Tactrix OpenPort 2.0 CLI, stateful session gateway, and MCP server for humans, AI agents, and apps"
+
+[[bin]]
+name = "openport2"
+path = "src/main.rs"
+
+[dependencies]
+openport2-core.workspace = true
+openport2-usb.workspace = true
+openport2-addon.workspace = true
+openport2-addon-subaru.workspace = true
+openport2-addon-ford.workspace = true
+openport2-daemon.workspace = true
+
+clap.workspace = true
+ctrlc.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

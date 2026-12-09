@@ -1,0 +1,13 @@
+[package]
+name = "openport2-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Protocol-agnostic Tactrix OpenPort 2.0 direct wire protocol engine, demuxer, safety guards, and virtual ECU mock"
+
+[dependencies]
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

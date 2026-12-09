@@ -1,0 +1,15 @@
+[package]
+name = "openport2-addon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Extensible protocol & vehicle add-on SDK (UDS, OBD-II, ROM reader/flasher/logger workflows, TOML profiles, external plugins) for OpenPort 2.0"
+
+[dependencies]
+openport2-core.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+toml.workspace = true

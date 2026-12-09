@@ -1,0 +1,13 @@
+[package]
+name = "openport2-addon-ford"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Independent Ford protocol add-on (HS-CAN UDS module scan, DIDs, DTCs, guarded Pin 13 FEPS, ROM read/flash, microSD logcfg) for openport2"
+
+[dependencies]
+openport2-core.workspace = true
+openport2-addon.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "openport2-addon-subaru"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Independent Subaru protocol add-on (SSM2 K-Line, Subaru CAN ISO-TP/UDS, microSD logcfg) for openport2"
+
+[dependencies]
+openport2-core.workspace = true
+openport2-addon.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true

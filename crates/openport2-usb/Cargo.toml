@@ -1,0 +1,13 @@
+[package]
+name = "openport2-usb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform OpenPort 2.0 discovery, CDC-ACM serial, pure-Rust nusb bulk transport, and Windows 11 driver doctor"
+
+[dependencies]
+openport2-core.workspace = true
+nusb.workspace = true
+serde.workspace = true
+serialport.workspace = true
+tracing.workspace = true

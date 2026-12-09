@@ -1,0 +1,26 @@
+id = "subaru-can-profile"
+name = "Subaru CAN (WRX / STI / FA / EJ 2008+)"
+make = "Subaru"
+description = "Declarative starter profile for CAN-based Subaru ECUs over ISO 15765 (500 kbps)"
+protocol = "iso15765"
+baud = 500000
+tx_id = 2016   # 0x7E0
+rx_id = 2024   # 0x7E8
+extended_29bit = false
+min_flash_vbatt_mv = 12300
+
+[dids]
+vin = "0xF190"
+calibration_id = "0xF188"
+hardware_part = "0xF113"
+cvn = "0xF124"
+
+[[rom_regions]]
+name = "main_flash_sample"
+start_address = 0
+length = 4096
+
+notes = [
+    "Pre-CAN 2001-2005 WRX requires Tactrix reflash connector on AUX 2.5mm jack + SSM2 K-Line.",
+    "Connect a stable 13.5V battery maintainer before executing any real flash."
+]

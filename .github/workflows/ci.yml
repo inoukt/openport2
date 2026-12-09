@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Check formatting & clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run workspace tests
+        run: cargo test --workspace
+      - name: Build release binary (Windows static CRT)
+        if: matrix.os == 'windows-latest'
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build --release -p openport2-cli
+      - name: Build release binary (Unix)
+        if: matrix.os != 'windows-latest'
+        run: cargo build --release -p openport2-cli
+      - name: Smoke test CLI with Mock ECU
+        run: |
+          cargo run -p openport2-cli -- --transport mock --json info
+          cargo run -p openport2-cli -- --transport mock-subaru --json addon run subaru ssm-init
+          cargo run -p openport2-cli -- --transport mock-ford --json addon run ford scan
