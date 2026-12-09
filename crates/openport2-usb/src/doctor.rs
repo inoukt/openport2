@@ -124,7 +124,7 @@ fn run_windows_checks(
             detail: "Windows 11 blocked Tactrix legacy `openport.sys` (Code 39 / HVCI / Driver Policy).".into(),
         });
         recommendations.push(
-            "Keep Secure Boot & Core Isolation ON! Remove the blocked Tactrix `openport.sys` driver via Device Manager (check 'Attempt to remove the driver for this device') and replug so Windows 11 binds Microsoft inbox `usbser.sys` automatically, OR run `openport2 driver script-winusb` / Zadig to bind Microsoft inbox `winusb.sys` (for CC4C with SD card, bind Interface 0 only so the microSD drive keeps working).".into(),
+            "Keep Secure Boot & Core Isolation ON! Run `openport2 setup --mode usbser --apply` in an Administrator PowerShell (removes blocked `openport.sys` and re-enumerates onto Microsoft inbox `usbser.sys` automatically), OR use Zadig to bind Microsoft inbox `winusb.sys` (for CC4C with SD card, bind Interface 0 only so the microSD drive keeps working).".into(),
         );
     } else if serial_count > 0 || usb_count > 0 {
         checks.push(DoctorCheck {
@@ -139,7 +139,7 @@ fn run_windows_checks(
             detail: "Cable appears bound to Tactrix proprietary `openport.sys` rather than inbox `usbser.sys` or `winusb.sys`.".into(),
         });
         recommendations.push(
-            "Switch cable to Microsoft inbox `usbser.sys` (uninstall `openport.sys`) or `winusb.sys` (`openport2 driver script-winusb`) for direct Windows 11 access.".into(),
+            "Run `openport2 setup --mode usbser --apply` in an Administrator PowerShell to switch onto Microsoft inbox `usbser.sys`, or bind `winusb.sys` via Zadig.".into(),
         );
     } else {
         checks.push(DoctorCheck {
@@ -256,8 +256,9 @@ DeviceNameWithSD = "Tactrix OpenPort 2.0 Interface 0 (Direct WinUSB)"
 
 /// PowerShell remediation helper script for Windows 11 users hitting Code 39 on Tactrix's `openport.sys`.
 ///
-/// Switches cleanly to Microsoft's inbox `usbser.sys` (zero certificates, Secure Boot & HVCI ON)
-/// by removing only the blocked legacy `openport.sys` driver package.
+/// Locale-independent: removes all blocked Tactrix/OpenPort `oem*.inf` driver packages from the
+/// driver store, removes stuck Code 39 PnP nodes (leaving `MI_02` microSD storage intact), and
+/// triggers PnP rescan so Windows 11 binds Microsoft's inbox `usbser.sys` automatically.
 pub fn windows_switch_to_usbser_ps1() -> &'static str {
     r#"#Requires -RunAsAdministrator
 <#
@@ -266,30 +267,53 @@ pub fn windows_switch_to_usbser_ps1() -> &'static str {
   onto Microsoft's inbox `usbser.sys` CDC-ACM serial driver on Windows 11.
   Secure Boot and Core Isolation (HVCI) remain ENABLED.
 #>
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 
-Write-Host "[openport2] Scanning driver store for legacy Tactrix openport.inf..."
-$drivers = pnputil /enum-drivers | Out-String
-$blocks = $drivers -split "(\r?\n){2,}"
-$removed = 0
+Write-Host "[openport2] 1/3 Scanning Windows driver store for legacy Tactrix / OpenPort packages..."
+$oems = New-Object System.Collections.Generic.HashSet[string]
 
-foreach ($b in $blocks) {
-    if ($b -match "Original Name\s*:\s*openport\.inf" -and $b -match "Published Name\s*:\s*(oem\d+\.inf)") {
-        $oem = $Matches[1]
-        Write-Host "[openport2] Removing blocked legacy driver package $oem (openport.inf)..."
-        pnputil /delete-driver $oem /uninstall /force
-        $removed++
+# Method A: Locale-independent Get-WindowsDriver (works on any Windows language)
+try {
+    Get-WindowsDriver -Online -ErrorAction Stop | Where-Object {
+        $_.OriginalFileName -match 'openport|op20|tactrix' -or $_.ProviderName -match 'tactrix'
+    } | ForEach-Object {
+        if ($_.Driver -match 'oem\d+\.inf') { [void]$oems.Add($Matches[0].ToLower()) }
+    }
+} catch { }
+
+# Method B: Locale-independent pnputil block scan
+$drivers = (pnputil /enum-drivers | Out-String)
+foreach ($block in ($drivers -split "(\r?\n){2,}")) {
+    if ($block -match '(?i)openport|tactrix|op20pt' -and $block -match '(?i)\b(oem\d+\.inf)\b') {
+        [void]$oems.Add($Matches[1].ToLower())
     }
 }
 
-if ($removed -eq 0) {
-    Write-Host "[openport2] No legacy openport.inf package found in driver store."
+if ($oems.Count -eq 0) {
+    Write-Host "[openport2] No legacy Tactrix/OpenPort oem*.inf packages found in driver store."
+} else {
+    foreach ($oem in $oems) {
+        Write-Host "[openport2] Removing blocked driver package $oem ..."
+        pnputil /delete-driver $oem /uninstall /force
+    }
 }
 
-Write-Host "[openport2] Rescanning Plug-and-Play USB devices..."
+Write-Host "[openport2] 2/3 Removing stuck Code 39 OpenPort 2.0 PnP nodes (preserving MI_02 microSD)..."
+Get-PnpDevice | Where-Object {
+    ($_.InstanceId -match 'VID_0403&PID_CC4[CD]') -and ($_.InstanceId -notmatch 'MI_02')
+} | ForEach-Object {
+    Write-Host "[openport2] Removing device node $($_.InstanceId) (Status=$($_.Status))..."
+    pnputil /remove-device $_.InstanceId
+}
+
+Write-Host "[openport2] 3/3 Rescanning Plug-and-Play USB devices..."
 pnputil /scan-devices | Out-Null
-Write-Host "[openport2] Done! Unplug and replug your OpenPort 2.0."
-Write-Host "[openport2] Windows 11 will bind Microsoft inbox usbser.sys (COM port) automatically."
-Write-Host "[openport2] Verify with: openport2 doctor"
+Start-Sleep -Seconds 2
+
+Write-Host "[openport2] Current OpenPort 2.0 PnP status:"
+Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_0403&PID_CC4[CD]' } |
+    Format-Table Status, Class, FriendlyName, InstanceId -AutoSize
+
+Write-Host "[openport2] Done! If status is not OK yet, unplug and replug the cable once, then run: openport2 doctor"
 "#
 }
