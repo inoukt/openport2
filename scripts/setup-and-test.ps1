@@ -148,7 +148,7 @@ try {
     $driverNeedsFix = $false
     if ($docJson.ok -and $docJson.data.checks) {
         foreach ($chk in $docJson.data.checks) {
-            if (($chk.name -eq "win_driver_policy" -or $chk.name -eq "win11_driver_policy") -and ($chk.status -eq "error" -or $chk.status -eq "warn")) {
+            if (($chk.name -eq "win_driver_policy" -or $chk.name -eq "win11_driver_policy") -and ($chk.status -eq "error")) {
                 $driverNeedsFix = $true
             }
         }

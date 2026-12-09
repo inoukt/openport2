@@ -31,12 +31,14 @@ pub fn is_openport2_vid_pid(vid: u16, pid: u16) -> bool {
         )
 }
 
-/// Enumerate all OpenPort 2.0 devices reachable via CDC-ACM serial (`usbser.sys` on Win11,
-/// `cdc_acm` on Linux, `AppleUSBCDC` on macOS) and direct USB (`nusb` / `winusb.sys` / `usbfs`).
+/// Enumerate all OpenPort 2.0 devices reachable via CDC-ACM serial (`usbser.sys` on Win10/11,
+/// `cdc_acm` on Linux, `AppleUSBCDC` on macOS), direct USB (`nusb` / `winusb.sys` / `usbfs`),
+/// and Windows original Tactrix `openport.sys` driver (when loaded).
 pub fn discover_all() -> Vec<DiscoveredDevice> {
     let mut found = Vec::new();
     found.extend(discover_serial());
     found.extend(discover_usb_bulk());
+    found.extend(crate::tactrix_win::discover_tactrix_driver());
     found
 }
 

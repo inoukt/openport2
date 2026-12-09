@@ -59,7 +59,7 @@ $doc = (& $DestExe --json doctor | Out-String) | ConvertFrom-Json
 $needsFix = $false
 if ($doc.ok -and $doc.data.checks) {
     foreach ($c in $doc.data.checks) {
-        if (($c.name -eq "win_driver_policy" -or $c.name -eq "win11_driver_policy") -and ($c.status -eq "error" -or $c.status -eq "warn")) {
+        if (($c.name -eq "win_driver_policy" -or $c.name -eq "win11_driver_policy") -and ($c.status -eq "error")) {
             $needsFix = $true
         }
     }

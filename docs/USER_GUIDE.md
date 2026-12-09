@@ -6,9 +6,14 @@ A practical guide to installing, setting up drivers safely on **Windows 10, Wind
 
 ## 1. Installation & Driver Setup
 
-### Windows 10 & Windows 11 (Zero Code 39 — Secure Boot & Core Isolation Stay ON)
+### Windows 10 & Windows 11 (Works with Original `openport.sys` AND Microsoft Inbox Drivers)
 
-**Why legacy Tactrix software breaks:** Tactrix's old `openport.sys` kernel driver (2014) is blocked by modern Windows 11 and Core Isolation / HVCI with **Device Manager Code 39**. `openport2` does **not** use `openport.sys` and never asks you to disable Secure Boot, Core Isolation, or enable Test Signing. Instead, it uses Microsoft's inbox signed **`usbser.sys`** (virtual COM port) or **`winusb.sys`**.
+`openport2` automatically supports **all three** Windows drivers:
+- **Original Tactrix `openport.sys`** (Windows 10 / setups where EcuFlash's driver still loads cleanly) — works directly with **no driver changes**!
+- **Microsoft inbox `usbser.sys`** (COM port — recommended on Windows 11 where `openport.sys` is blocked with **Code 39**, keeping Secure Boot & Core Isolation ON).
+- **Microsoft inbox `winusb.sys`** (pure-Rust `nusb` — works alongside Zadig, `nc-flash-j2534`, or `prj/openport-winusb`).
+
+`openport2` **never** installs custom `.sys` drivers and **never** asks you to disable Secure Boot, Core Isolation / HVCI, or enable Test Signing. If Windows 11 blocks `openport.sys` with Code 39, the automated installer switches cleanly to inbox `usbser.sys`; if `openport.sys` is healthy on Windows 10, it leaves it untouched.
 
 #### Option A: One-Line Zero-Clone Install (Recommended)
 Open **PowerShell** and run:

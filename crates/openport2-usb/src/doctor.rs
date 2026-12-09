@@ -34,13 +34,17 @@ pub fn run_doctor() -> DoctorReport {
 
     let serial_count = devices.iter().filter(|d| d.transport == "serial").count();
     let usb_count = devices.iter().filter(|d| d.transport == "usb_bulk").count();
+    let tactrix_count = devices
+        .iter()
+        .filter(|d| d.transport == "tactrix_driver")
+        .count();
     let bootloader_count = devices.iter().filter(|d| d.in_bootloader).count();
 
     checks.push(DoctorCheck {
         name: "device_discovery".into(),
         status: if devices.is_empty() { "warn" } else { "ok" }.into(),
         detail: format!(
-            "Found {serial_count} CDC-ACM serial and {usb_count} direct USB OpenPort 2.0 endpoint(s)"
+            "Found {serial_count} CDC-ACM serial, {usb_count} direct USB (WinUSB/usbfs), and {tactrix_count} original Tactrix openport.sys endpoint(s)"
         ),
     });
 
@@ -53,7 +57,14 @@ pub fn run_doctor() -> DoctorReport {
     }
 
     #[cfg(target_os = "windows")]
-    run_windows_checks(&os_detail, &mut checks, &mut recommendations, serial_count, usb_count);
+    run_windows_checks(
+        &os_detail,
+        &mut checks,
+        &mut recommendations,
+        serial_count,
+        usb_count,
+        tactrix_count,
+    );
 
     #[cfg(target_os = "linux")]
     run_linux_checks(&mut checks, &mut recommendations, serial_count, usb_count);
@@ -137,6 +148,7 @@ fn run_windows_checks(
     recommendations: &mut Vec<String>,
     serial_count: usize,
     usb_count: usize,
+    tactrix_count: usize,
 ) {
     use std::process::Command;
 
@@ -145,13 +157,13 @@ fn run_windows_checks(
         checks.push(DoctorCheck {
             name: "win_os_version".into(),
             status: "warn".into(),
-            detail: format!("{os_detail} detected — automatic inbox usbser.sys requires Windows 10/11; use WinUSB mode (`openport2 setup --mode winusb --apply`)."),
+            detail: format!("{os_detail} detected — automatic inbox usbser.sys requires Windows 10/11; original openport.sys or WinUSB mode is supported."),
         });
     } else {
         checks.push(DoctorCheck {
             name: "win_os_version".into(),
             status: "ok".into(),
-            detail: format!("{os_detail} — supports Microsoft inbox usbser.sys & winusb.sys (Secure Boot & HVCI compatible)."),
+            detail: format!("{os_detail} — supports Microsoft inbox usbser.sys, winusb.sys, and original Tactrix openport.sys (when not blocked by HVCI)."),
         });
     }
 
@@ -243,21 +255,20 @@ Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
                 "OpenPort 2.0 is active via Microsoft inbox driver ({drv}) — {os_detail} Secure Boot & HVCI compatible."
             ),
         });
-    } else if legacy_openport_bound {
+    } else if tactrix_count > 0 || legacy_openport_bound {
         checks.push(DoctorCheck {
             name: "win_driver_policy".into(),
-            status: "warn".into(),
-            detail: "Cable is bound to Tactrix proprietary `openport.sys` rather than inbox `usbser.sys` or `winusb.sys`.".into(),
+            status: "ok".into(),
+            detail: format!(
+                "OpenPort 2.0 is active via original Tactrix `openport.sys` driver on {os_detail} — supported directly with no driver switch needed."
+            ),
         });
-        recommendations.push(
-            "Run `openport2 setup --mode usbser --apply` to switch onto Microsoft inbox `usbser.sys` for direct Windows 10/11 access.".into(),
-        );
     } else {
         checks.push(DoctorCheck {
             name: "win_driver_policy".into(),
             status: "ok".into(),
             detail: format!(
-                "No blocked OpenPort 2.0 kernel driver detected. {os_detail} will bind inbox `usbser.sys` automatically when plugged in."
+                "No blocked OpenPort 2.0 kernel driver detected. {os_detail} will work with inbox `usbser.sys`, `winusb.sys`, or original `openport.sys`."
             ),
         });
     }
@@ -356,7 +367,7 @@ Needs   = WINUSB.NT.Services
 AddReg = Dev_AddReg
 
 [Dev_AddReg]
-HKR,,DeviceInterfaceGUIDs,0x10000,"{9B6C1D1A-8E55-4E2A-9B07-2E0200403CC4}"
+HKR,,DeviceInterfaceGUIDs,0x10000,"{6D1781B7-C987-4F6C-8D4F-1EFC098BEA67}"
 
 [Strings]
 ManufacturerName = "OpenPort2 Direct (Inbox WinUSB)"

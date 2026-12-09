@@ -16,8 +16,9 @@ Modern Windows 11 blocks Tactrix's legacy cross-signed `openport.sys` kernel dri
 
 Instead, it talks directly to the OpenPort 2.0 wire protocol through **Microsoft's inbox, Microsoft-signed drivers**:
 
-1. **CDC-ACM Serial (`usbser.sys`, default)** — Once blocked `openport.sys` is removed, Windows 10/11 automatically binds `usbser.sys` as a standard COM port with zero driver installs. On Linux (`/dev/ttyACM*`) and macOS (`/dev/cu.usbmodem*`) it also works natively with no sudo.
+1. **CDC-ACM Serial (`usbser.sys`, default on Win 10/11)** — Once blocked `openport.sys` is removed on Windows 11, Windows binds `usbser.sys` automatically as a standard COM port with zero driver installs. On Linux (`/dev/ttyACM*`) and macOS (`/dev/cu.usbmodem*`) it also works natively with no sudo.
 2. **Direct USB Bulk (`winusb.sys` via pure-Rust `nusb`)** — Zero C dependencies (`libusb-1.0.dll` not needed). Supports both `0403:CC4D` (no SD card) and `0403:CC4C` (with microSD card — claims CDC data Interface 1 only, leaving Interface 2 USB Mass Storage untouched!).
+3. **Original Tactrix Driver (`openport.sys`, Windows 10 / non-HVCI)** — If original Tactrix `openport.sys` is installed and loading cleanly (e.g., alongside EcuFlash on Windows 10), `openport2` talks directly through it over Win32 overlapped I/O (`{6D1781B7-C987-4F6C-8D4F-1EFC098BEA67}`) with **zero driver changes needed**! Auto-switching to `usbser.sys` only triggers when Windows blocks `openport.sys` with Code 39 / Code 52.
 
 ## One-Command Automated Setup & Testing (Windows 10, Windows 11, Linux, macOS)
 
