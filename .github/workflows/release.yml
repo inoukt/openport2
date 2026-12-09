@@ -90,5 +90,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${GITHUB_REF_NAME}" release-artifacts/* \
+            -R "${{ github.repository }}" \
             --title "${GITHUB_REF_NAME}" \
             --generate-notes
