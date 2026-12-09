@@ -4,6 +4,7 @@ pub mod bulk;
 pub mod discovery;
 pub mod doctor;
 pub mod serial;
+pub mod setup;
 
 pub use bulk::NusbBulkTransport;
 pub use discovery::{discover_all, discover_serial, discover_usb_bulk, is_openport2_vid_pid, DiscoveredDevice};
@@ -12,6 +13,7 @@ pub use doctor::{
     DoctorReport,
 };
 pub use serial::CdcSerialTransport;
+pub use setup::{run_setup, SetupMode, SetupReport, SetupStep, LINUX_UDEV_RULE};
 
 use openport2_core::{MockEcuProfile, MockTransport, OpenPortError, Result, Transport};
 

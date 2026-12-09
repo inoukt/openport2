@@ -1,4 +1,5 @@
 mod mcp;
+mod selftest;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use openport2_addon::obd2;
@@ -16,9 +17,10 @@ use openport2_core::{
 };
 use openport2_daemon::{serve_session, session_endpoint_display, DaemonClient};
 use openport2_usb::{
-    discover_all, open_transport, run_doctor, windows_switch_to_usbser_ps1,
-    windows_winusb_inf_template, TransportMode,
+    discover_all, open_transport, run_doctor, run_setup, windows_switch_to_usbser_ps1,
+    windows_winusb_inf_template, SetupMode, TransportMode,
 };
+use selftest::{run_selftest, SelftestMode};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -98,6 +100,27 @@ enum Commands {
     Probe,
     /// Diagnose Windows 11 Code 39 / HVCI / inbox drivers, Linux udev, and macOS CDC status
     Doctor,
+    /// Automated OS-aware driver/udev setup (dry-run by default; pass --apply to execute)
+    Setup {
+        /// Setup mode: auto (default), usbser (Win11 inbox COM), winusb (Win11 inbox WinUSB), or undo
+        #[arg(long, default_value = "auto")]
+        mode: String,
+        /// Apply system driver/udev changes (omitting performs safe dry-run preview)
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Automated end-to-end self-test suite (offline virtual ECUs + optional live hardware check)
+    Selftest {
+        /// Run offline virtual-ECU + IPC daemon + safety guardrail suite only
+        #[arg(long)]
+        offline: bool,
+        /// Require and run live read-only hardware cable suite (doctor -> open -> ati -> vbatt -> CAN)
+        #[arg(long)]
+        hardware: bool,
+        /// Optional live ECU read-only probe when running hardware suite (`generic`, `subaru`, or `ford`)
+        #[arg(long)]
+        ecu: Option<String>,
+    },
     /// Windows 11 zero-block driver helpers (inbox usbser.sys & winusb.sys templates)
     Driver {
         #[command(subcommand)]
@@ -587,6 +610,80 @@ fn run(cli: &Cli, registry: &AddonRegistry) -> Result<()> {
                 }
             });
             Ok(())
+        }
+        Commands::Setup { mode, apply } => {
+            let setup_mode = match mode.to_ascii_lowercase().as_str() {
+                "auto" => SetupMode::Auto,
+                "usbser" => SetupMode::Usbser,
+                "winusb" => SetupMode::WinUsb,
+                "undo" => SetupMode::Undo,
+                other => {
+                    return Err(OpenPortError::InvalidArgument(format!(
+                        "unknown setup mode `{other}` (expected: auto, usbser, winusb, undo)"
+                    )))
+                }
+            };
+            let report = run_setup(setup_mode, *apply);
+            let val = serde_json::to_value(&report).unwrap();
+            emit_ok(cli, val, |_| {
+                println!(
+                    "OpenPort 2.0 Setup ({}) — mode={:?} — {}",
+                    report.os,
+                    report.mode,
+                    if report.dry_run { "DRY-RUN" } else { "APPLIED" }
+                );
+                for s in &report.steps {
+                    println!("  [{:<7}] {}: {}", s.status.to_uppercase(), s.name, s.detail);
+                }
+                println!(
+                    "Doctor status: {}",
+                    report.doctor_after.overall_status.to_uppercase()
+                );
+            });
+            if report.ok {
+                Ok(())
+            } else {
+                Err(OpenPortError::Io("one or more setup steps failed".into()))
+            }
+        }
+        Commands::Selftest {
+            offline,
+            hardware,
+            ecu,
+        } => {
+            let mode = if *hardware && !*offline {
+                SelftestMode::Hardware
+            } else if *offline && !*hardware {
+                SelftestMode::Offline
+            } else {
+                SelftestMode::Auto
+            };
+            let report = run_selftest(mode, cli.device.as_deref(), ecu.as_deref(), registry);
+            let val = serde_json::to_value(&report).unwrap();
+            emit_ok(cli, val, |_| {
+                println!(
+                    "OpenPort 2.0 Selftest ({:?}) — {}/{} passed in {} ms",
+                    report.mode,
+                    report.passed,
+                    report.passed + report.failed,
+                    report.total_duration_ms
+                );
+                for c in &report.cases {
+                    let badge = if c.passed { "PASS" } else { "FAIL" };
+                    println!(
+                        "  [{badge}] {:<32} ({:>4} ms)  {}",
+                        c.name, c.duration_ms, c.detail
+                    );
+                }
+            });
+            if report.all_passed {
+                Ok(())
+            } else {
+                Err(OpenPortError::Protocol(format!(
+                    "{} selftest case(s) failed",
+                    report.failed
+                )))
+            }
         }
         Commands::Driver { action } => match action {
             DriverCmd::WinusbInf { out } => {

@@ -13,28 +13,35 @@ Instead, it talks directly to the OpenPort 2.0 wire protocol through **Microsoft
 1. **CDC-ACM Serial (`usbser.sys`, default)** — Once blocked `openport.sys` is removed, Windows 10/11 automatically binds `usbser.sys` as a standard COM port with zero driver installs. On Linux (`/dev/ttyACM*`) and macOS (`/dev/cu.usbmodem*`) it also works natively with no sudo.
 2. **Direct USB Bulk (`winusb.sys` via pure-Rust `nusb`)** — Zero C dependencies (`libusb-1.0.dll` not needed). Supports both `0403:CC4D` (no SD card) and `0403:CC4C` (with microSD card — claims CDC data Interface 1 only, leaving Interface 2 USB Mass Storage untouched!).
 
-Check your Windows 11 / Linux / macOS driver state anytime:
+## One-Command Automated Setup & Testing
 
-```bash
-openport2 doctor
-# Optional helpers for Windows 11 Code 39 remediation:
-openport2 driver switch-usbser --out fix-openport2-win11.ps1
-openport2 driver winusb-inf --out openport2_winusb.inf
+### Windows 11 (PowerShell)
+```powershell
+# Automated: check/install Rust, run clippy + unit/E2E tests, build static-CRT openport2.exe,
+# install to %LOCALAPPDATA%\openport2\bin (added to PATH), run doctor & offline selftest:
+.\scripts\setup-and-test.ps1
+
+# Also automatically remove blocked legacy openport.sys (Code 39) -> inbox usbser.sys
+# and run live read-only hardware verification against your plugged-in cable:
+.\scripts\setup-and-test.ps1 -SetupDriver -Hardware
 ```
 
----
+### Linux & macOS
+```bash
+# Automated build, install (~/.local/bin/openport2), clippy, workspace tests & offline selftest:
+./scripts/setup-and-test.sh
 
-## Architecture: The App is the Gate, Protocols are Independent Add-Ons
+# Also install Linux udev rules (0403:CC4D & 0403:CC4C) and test a plugged-in cable:
+./scripts/setup-and-test.sh --setup-driver --hardware
+```
 
-```text
-crates/
-├── openport2-core/          # Pure wire encoder, streaming ASCII+binary demuxer, safety guards, Mock ECU
-├── openport2-usb/           # Auto-discovery, CDC-ACM serial, pure-Rust nusb USB bulk, Win11 doctor
-├── openport2-addon/         # ProtocolAddon trait, ISO 14229 UDS, OBD-II, ROM Reader/Flasher/Logger, TOML & external plugins
-├── openport2-addon-subaru/  # Independent Subaru add-on (SSM2 K-Line 4800, CAN ISO-TP/UDS, microSD logcfg)
-├── openport2-addon-ford/    # Independent Ford add-on (HS-CAN UDS scan/DIDs/DTCs, guarded Pin 13 FEPS, ROM read, SD logcfg)
-├── openport2-daemon/        # Local stateful JSON-RPC 2.0 session server (Win11 Named Pipe / Unix Socket + TesterPresent)
-└── openport2-cli/           # `openport2` single binary (TTY + --json/--ndjson + session daemon + MCP stdio server)
+### Built-In CLI Automation (`setup` & `selftest`)
+```bash
+openport2 setup                       # Safe dry-run preview of OS driver/udev changes
+openport2 setup --apply               # Apply Win11 inbox usbser.sys fix or Linux udev rules
+openport2 selftest --offline          # Run full virtual-ECU + IPC + safety self-test suite
+openport2 selftest --hardware         # Run read-only live cable verification (doctor -> ati -> vbatt -> CAN)
+openport2 selftest --hardware --ecu ford   # Include live read-only ECU probe (generic|subaru|ford)
 ```
 
 ---
@@ -42,9 +49,6 @@ crates/
 ## Quick Start (Try Right Now — Even Without Hardware!)
 
 ```bash
-# Build
-cargo build --release -p openport2-cli
-
 # Inspect drivers & discover connected cables
 openport2 doctor
 openport2 probe

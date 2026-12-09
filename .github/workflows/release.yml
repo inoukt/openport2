@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: openport2-windows-x86_64.zip
+            ext: .exe
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: openport2-linux-x86_64.tar.gz
+            ext: ""
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: openport2-macos-aarch64.tar.gz
+            ext: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Run automated tests before packaging
+        run: cargo test --workspace
+
+      - name: Build release binary (Windows static CRT)
+        if: matrix.os == 'windows-latest'
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build --release --target ${{ matrix.target }} -p openport2-cli
+
+      - name: Build release binary (Unix)
+        if: matrix.os != 'windows-latest'
+        run: cargo build --release --target ${{ matrix.target }} -p openport2-cli
+
+      - name: Package Windows release zip
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/openport2.exe dist/
+          Copy-Item README.md dist/
+          Copy-Item -Recurse addons dist/
+          Copy-Item scripts/setup-and-test.ps1 dist/
+          Compress-Archive -Path dist/* -DestinationPath ${{ matrix.artifact }} -Force
+
+      - name: Package Unix release tarball
+        if: matrix.os != 'windows-latest'
+        run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/openport2 dist/
+          cp README.md dist/
+          cp -r addons dist/
+          cp scripts/setup-and-test.sh dist/
+          tar -czf ${{ matrix.artifact }} -C dist .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate SHA-256 checksums
+        working-directory: release-artifacts
+        run: sha256sum * > SHA256SUMS.txt
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" release-artifacts/* \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

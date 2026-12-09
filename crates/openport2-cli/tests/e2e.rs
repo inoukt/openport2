@@ -229,3 +229,25 @@ fn mcp_stdio_server_lists_tools_calls_addon_and_blocks_high_risk_by_default() {
         .unwrap()
         .contains("safety guardrail"));
 }
+
+#[test]
+fn cli_setup_dry_run_and_selftest_offline_pass() {
+    let setup = Command::new(bin())
+        .args(["--json", "setup"])
+        .output()
+        .unwrap();
+    assert!(setup.status.success(), "{}", String::from_utf8_lossy(&setup.stderr));
+    let sv: Value = serde_json::from_slice(&setup.stdout).unwrap();
+    assert_eq!(sv["ok"], true);
+    assert_eq!(sv["data"]["dry_run"], true);
+
+    let st = Command::new(bin())
+        .args(["--json", "selftest", "--offline"])
+        .output()
+        .unwrap();
+    assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
+    let tv: Value = serde_json::from_slice(&st.stdout).unwrap();
+    assert_eq!(tv["ok"], true);
+    assert_eq!(tv["data"]["all_passed"], true);
+    assert!(tv["data"]["passed"].as_u64().unwrap() >= 7);
+}
