@@ -197,8 +197,9 @@ openport2 flash --file tuned.bin --address 0x0 --execute --confirm-sha256 <SHA25
 
 | Symptom | Fix |
 | :--- | :--- |
-| **Windows 11 shows Code 39 / `openport.sys` blocked** | Run `openport2 setup --mode usbser --apply` (auto-elevates via UAC), then unplug/replug once and run `openport2 doctor`. Keep Secure Boot & Core Isolation ON. |
+| **Windows 11 shows Code 39 / `openport.sys` blocked** | Run `openport2 setup --mode usbser --apply` (backs up old driver to `%ProgramData%\openport2\driver-backup\`, auto-elevates via UAC, switches to inbox `usbser.sys`). Keep Secure Boot & Core Isolation ON. |
+| **Custom 64-bit driver detected / want to revert** | `openport2` stops automatically to protect custom drivers. Pass `--allow-custom-driver` to switch with full backup, and revert anytime via `openport2 setup --mode restore --apply`. |
 | **Cable not detected after driver switch** | Unplug USB cable, wait 2 seconds, replug, and run `openport2 probe`. |
 | **`VBatt` reads `0.15 V`** | Normal when powered only by USB. Plug into the car's OBD-II port to read vehicle battery voltage. |
 | **Linux permission denied on `/dev/ttyACM0` or USB** | Run `openport2 setup --apply` (installs `/etc/udev/rules.d/70-openport2.rules`) and replug cable. |
-| **Need raw wire debug log** | Add `--trace debug.trace.jsonl` to any command to capture every TX/RX byte with timestamps. |
+| **Need raw wire debug log** | Add `--trace debug.trace.jsonl` to any command (including `selftest --hardware`) to capture every TX/RX byte with timestamps. |

@@ -18,7 +18,7 @@ Instead, it talks directly to the OpenPort 2.0 wire protocol through **Microsoft
 
 1. **CDC-ACM Serial (`usbser.sys`, default on Win 10/11)** — Once blocked `openport.sys` is removed on Windows 11, Windows binds `usbser.sys` automatically as a standard COM port with zero driver installs. On Linux (`/dev/ttyACM*`) and macOS (`/dev/cu.usbmodem*`) it also works natively with no sudo.
 2. **Direct USB Bulk (`winusb.sys` via pure-Rust `nusb`)** — Zero C dependencies (`libusb-1.0.dll` not needed). Supports both `0403:CC4D` (no SD card) and `0403:CC4C` (with microSD card — claims CDC data Interface 1 only, leaving Interface 2 USB Mass Storage untouched!).
-3. **Original Tactrix Driver (`openport.sys`, Windows 10 / non-HVCI)** — If original Tactrix `openport.sys` is installed and loading cleanly (e.g., alongside EcuFlash on Windows 10), `openport2` talks directly through it over Win32 overlapped I/O (`{6D1781B7-C987-4F6C-8D4F-1EFC098BEA67}`) with **zero driver changes needed**! Auto-switching to `usbser.sys` only triggers when Windows blocks `openport.sys` with Code 39 / Code 52.
+3. **Original & Custom 64-Bit Tactrix Driver (`openport.sys`, Windows 10/11)** — If original Tactrix `openport.sys` or a custom 64-bit signed driver exposing `{6D1781B7-C987-4F6C-8D4F-1EFC098BEA67}` is loading cleanly, `openport2` talks directly through it over Win32 overlapped I/O with **zero driver changes needed**! Custom/third-party drivers are **never auto-deleted** (setup stops by default unless `--allow-custom-driver` is passed), and every driver switch exports a full restorable backup to `%ProgramData%\openport2\driver-backup\` (`openport2 setup --mode restore --apply`).
 
 ## One-Command Automated Setup & Testing (Windows 10, Windows 11, Linux, macOS)
 
@@ -28,7 +28,7 @@ Instead, it talks directly to the OpenPort 2.0 wire protocol through **Microsoft
 ```powershell
 irm https://raw.githubusercontent.com/inoukt/openport2/main/scripts/install.ps1 | iex
 ```
-*Automatically detects Windows 10 vs Windows 11, installs portable static-CRT `openport2.exe` to `%LOCALAPPDATA%\openport2\bin` (on `PATH`), detects & removes blocked/legacy `openport.sys` (Code 39 / Code 52) via UAC so Microsoft inbox `usbser.sys` binds cleanly (Secure Boot & Core Isolation stay ON), and runs `openport2 selftest` (offline + live cable if plugged in).*
+*Automatically detects Windows 10 vs Windows 11, installs portable static-CRT `openport2.exe` to `%LOCALAPPDATA%\openport2\bin` (on `PATH`), leaves healthy original or custom 64-bit drivers untouched, backs up & switches blocked legacy `openport.sys` (Code 39 / Code 52) onto Microsoft inbox `usbser.sys` via UAC (Secure Boot & Core Isolation stay ON), and runs `openport2 selftest` (offline + live cable if plugged in).*
 
 **Linux & macOS:**
 ```bash
@@ -53,8 +53,10 @@ curl -fsSL https://raw.githubusercontent.com/inoukt/openport2/main/scripts/insta
 ### Built-In CLI Automation (`setup` & `selftest`)
 ```bash
 openport2 setup                       # Safe dry-run preview of OS driver/udev changes
-openport2 setup --apply               # Auto-elevates on Win10/11 (usbser.sys) or installs Linux udev rules
+openport2 setup --apply               # Auto-elevates on Win10/11 (backs up & switches blocked openport.sys -> usbser.sys) or installs Linux udev rules
+openport2 setup --mode restore --apply  # Restore previously backed-up original or custom 64-bit Windows driver
 openport2 selftest                    # Runs offline suite + automatically runs hardware suite if cable is plugged in
+openport2 selftest --hardware --trace hw.trace.jsonl  # Live cable check + raw wire JSONL trace
 openport2 selftest --hardware --ecu ford   # Require live cable + read-only ECU probe (generic|subaru|ford)
 ```
 
@@ -71,6 +73,7 @@ openport2 probe
 openport2 --transport mock info
 openport2 --transport mock --json obd vin
 openport2 --transport mock --json obd dtc
+openport2 --transport mock --json obd pid --pid 0c
 openport2 --transport mock log --pids 05,0c,11,42 --samples 3 --format csv
 
 # Subaru independent add-on (SSM2 K-Line + CAN + microSD logcfg)
@@ -94,12 +97,13 @@ openport2 --transport mock flash --file /tmp/ecu_backup.bin --address 0x0
 ## Using `openport2` from AI Agents & External Apps
 
 ### 1. Strict JSON / NDJSON CLI Output
-Every command supports `--json` (envelope `{ "ok": true, "data": ... }`) and `--ndjson` for streaming progress/frames, with deterministic exit codes:
+Every command supports `--json` (envelope `{ "ok": true, "data": ... }`) and `--ndjson` for streaming progress/frames, with deterministic exit codes (preserved across the session daemon RPC boundary):
 - `0` — success
 - `2` — invalid arguments
 - `3` — device not found / I/O error
 - `4` — ECU timeout / negative response / protocol error
 - `5` — safety guardrail tripped (low VBatt, missing flash confirmation, missing `--allow-vprog`, blocked `atx`)
+- `6` — channel state error (exceeded max 3 concurrent channels, invalid/closed channel ID)
 
 ### 2. Local Stateful Session Daemon (No Firewall Prompts!)
 ECU sessions (UDS Programming/Extended sessions, `0x27` security unlock, `0x3E` TesterPresent) drop if the USB handle closes between commands. Start a local session daemon (Windows Named Pipe `\\.\pipe\openport2-default` on Win11; Unix socket `/tmp/openport2-default.sock` on Linux/macOS):

@@ -94,8 +94,8 @@ For offline agent development / dry-runs without a cable:
 ```
 
 ### Exposed MCP Tools
-- `openport2_probe` — discover connected OpenPort 2.0 endpoints (`serial` / `usb_bulk`)
-- `openport2_doctor` — OS & Windows 10/11 driver health report
+- `openport2_probe` — discover connected OpenPort 2.0 endpoints (`serial` / `usb_bulk` / `tactrix_driver`)
+- `openport2_doctor` — OS & Windows 10/11 driver health report (including custom 64-bit driver detection)
 - `openport2_info` — firmware version, transport, and live `VBatt`
 - `openport2_obd_read` — `{ "kind": "vin" | "dtcs" | "pid", "pid": 12, "baud": 500000 }`
 - `openport2_uds_read_did` — `{ "did": 61840, "tx_id": 2016, "rx_id": 2024, "baud": 500000 }`
