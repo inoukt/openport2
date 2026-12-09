@@ -146,16 +146,23 @@ try {
     & $ExePath doctor
 
     $driverNeedsFix = $false
+    $customDriverDetected = $false
     if ($docJson.ok -and $docJson.data.checks) {
         foreach ($chk in $docJson.data.checks) {
+            if ($chk.name -eq "win_custom_driver") {
+                $customDriverDetected = $true
+            }
             if (($chk.name -eq "win_driver_policy" -or $chk.name -eq "win11_driver_policy") -and ($chk.status -eq "error")) {
                 $driverNeedsFix = $true
             }
         }
     }
 
-    if ((-not $NoDriverSetup) -and ($SetupDriver -or $driverNeedsFix)) {
-        Write-Host "Detected legacy/blocked Tactrix driver (or -SetupDriver set) — switching to Microsoft inbox $driverMode..." -ForegroundColor Yellow
+    if ($customDriverDetected -and (-not $SetupDriver)) {
+        Write-Host "Custom/third-party OpenPort 2.0 driver detected — leaving it untouched." -ForegroundColor Yellow
+        Write-Host "  (To switch to inbox usbser.sys with automatic backup, run: openport2 setup --mode usbser --apply --allow-custom-driver)" -ForegroundColor DarkGray
+    } elseif ((-not $NoDriverSetup) -and ($SetupDriver -or $driverNeedsFix)) {
+        Write-Host "Detected blocked legacy Tactrix driver (or -SetupDriver set) — backing up & switching to Microsoft inbox $driverMode..." -ForegroundColor Yellow
         Invoke-Checked $ExePath @("setup", "--mode", $driverMode, "--apply")
         Start-Sleep -Seconds 2
         & $ExePath doctor

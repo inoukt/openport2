@@ -33,6 +33,20 @@ cd openport2
 .\scripts\setup-and-test.ps1
 ```
 
+#### Custom 64-Bit / Third-Party Drivers & Reversible Backup/Restore
+- If you already run a **custom 64-bit** or third-party OpenPort 2.0 driver:
+  - `openport2 doctor` detects it (provider, service, INF, version) and **never auto-deletes it**.
+  - If your custom 64-bit driver exposes Tactrix's standard interface GUID (`{6D1781B7-C987-4F6C-8D4F-1EFC098BEA67}`), `openport2` talks directly through it with **zero driver changes**.
+  - If you still want to switch to Microsoft inbox `usbser.sys` while **keeping a full restorable copy** of your custom driver:
+    ```powershell
+    openport2 setup --mode usbser --apply --allow-custom-driver
+    ```
+    This exports the entire driver package via `pnputil /export-driver` into `%ProgramData%\openport2\driver-backup\<timestamp>\` before switching.
+  - **Restore your previous driver anytime in one command**:
+    ```powershell
+    openport2 setup --mode restore --apply
+    ```
+
 #### microSD Card Support (`0403:CC4D` vs `0403:CC4C`)
 - **No microSD card inserted**: cable enumerates as `VID 0403 / PID CC4D`.
 - **microSD card inserted**: cable enumerates as composite `VID 0403 / PID CC4C` (Interfaces 0+1 = CDC/J2534, Interface 2 = USB Mass Storage). `openport2` only ever touches the CDC/J2534 interface so your microSD card remains mounted as a normal drive.

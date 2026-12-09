@@ -22,10 +22,11 @@ pub struct DoctorCheck {
 
 /// Run OS-specific OpenPort 2.0 driver & permission diagnostics across Windows 10/11, Linux, and macOS.
 ///
-/// On Windows 10 and Windows 11, queries PnP device status and driver service name in a
-/// locale-independent way to detect blocked legacy `openport.sys` (Code 39 / Code 52 / HVCI)
-/// or proprietary `openport` bindings, and verifies Microsoft inbox `usbser.sys` / `winusb.sys`
-/// readiness without ever disabling Secure Boot, Core Isolation / HVCI, or enabling Test Signing.
+/// On Windows 10 and Windows 11, inspects PnP device status, driver service, provider, INF, and
+/// version in a locale-independent way:
+/// - Recognizes Microsoft inbox `usbser.sys` & `winusb.sys` (`ok`).
+/// - Recognizes healthy original Tactrix `openport.sys` and healthy custom 64-bit drivers (`ok` / `warn` without touching them).
+/// - Flags blocked drivers (`Code 39` / `Code 52` / HVCI) as `error`, while preserving custom drivers via automatic backup before any switch.
 pub fn run_doctor() -> DoctorReport {
     let devices = discover_all();
     let mut checks = Vec::new();
@@ -44,7 +45,7 @@ pub fn run_doctor() -> DoctorReport {
         name: "device_discovery".into(),
         status: if devices.is_empty() { "warn" } else { "ok" }.into(),
         detail: format!(
-            "Found {serial_count} CDC-ACM serial, {usb_count} direct USB (WinUSB/usbfs), and {tactrix_count} original Tactrix openport.sys endpoint(s)"
+            "Found {serial_count} CDC-ACM serial, {usb_count} direct USB (WinUSB/usbfs), and {tactrix_count} Tactrix/openport.sys interface endpoint(s)"
         ),
     });
 
@@ -152,7 +153,6 @@ fn run_windows_checks(
 ) {
     use std::process::Command;
 
-    // Warn if running on Windows older than Windows 10 (pre-10240 lacks automatic inbox usbser.sys binding).
     if os_detail.contains("Legacy") {
         checks.push(DoctorCheck {
             name: "win_os_version".into(),
@@ -163,23 +163,29 @@ fn run_windows_checks(
         checks.push(DoctorCheck {
             name: "win_os_version".into(),
             status: "ok".into(),
-            detail: format!("{os_detail} — supports Microsoft inbox usbser.sys, winusb.sys, and original Tactrix openport.sys (when not blocked by HVCI)."),
+            detail: format!("{os_detail} — supports Microsoft inbox usbser.sys, winusb.sys, and original/custom openport.sys (when not blocked by HVCI)."),
         });
     }
 
-    // Locale-independent PnP inspection using PowerShell CIM/PnpDevice properties.
+    // Locale-independent PnP inspection capturing Status, Service, ProblemCode, Provider, INF, Version.
     let ps_query = r#"
 Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
   Where-Object { ($_.InstanceId -match 'VID_0403&PID_CC4[BCD]') -and ($_.InstanceId -notmatch 'MI_02') } |
   ForEach-Object {
-    $svc = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_Service' -ErrorAction SilentlyContinue).Data
-    $prob = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_ProblemCode' -ErrorAction SilentlyContinue).Data
-    Write-Output ("DEV|{0}|{1}|{2}|{3}" -f $_.Status, $svc, $prob, $_.InstanceId)
+    $id = $_.InstanceId
+    $svc  = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_Service' -ErrorAction SilentlyContinue).Data
+    $prob = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_ProblemCode' -ErrorAction SilentlyContinue).Data
+    $prov = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverProvider' -ErrorAction SilentlyContinue).Data
+    $inf  = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverInfPath' -ErrorAction SilentlyContinue).Data
+    $ver  = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverVersion' -ErrorAction SilentlyContinue).Data
+    Write-Output ("DEV|{0}|{1}|{2}|{3}|{4}|{5}|{6}" -f $_.Status, $svc, $prob, $prov, $inf, $ver, $id)
   }
 "#;
 
     let mut blocked_code: Option<String> = None;
-    let mut legacy_openport_bound = false;
+    let mut legacy_tactrix_bound = false;
+    let mut custom_driver_info: Option<String> = None;
+    let mut custom_driver_healthy = false;
     let mut inbox_service: Option<String> = None;
 
     if let Ok(out) = Command::new("powershell")
@@ -189,17 +195,39 @@ Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
         let text = String::from_utf8_lossy(&out.stdout);
         for line in text.lines() {
             let parts: Vec<&str> = line.split('|').collect();
-            if parts.len() >= 5 && parts[0] == "DEV" {
+            if parts.len() >= 8 && parts[0] == "DEV" {
                 let status = parts[1].trim();
                 let svc = parts[2].trim().to_ascii_lowercase();
                 let prob = parts[3].trim();
-                if svc.contains("openport") {
-                    legacy_openport_bound = true;
+                let prov = parts[4].trim();
+                let inf = parts[5].trim();
+                let ver = parts[6].trim();
+
+                let is_error =
+                    status.eq_ignore_ascii_case("Error") || (!prob.is_empty() && prob != "0");
+                let is_microsoft = prov.to_ascii_lowercase().contains("microsoft");
+                let is_tactrix = prov.to_ascii_lowercase().contains("tactrix");
+                let is_inbox_svc = svc == "usbser" || svc == "winusb";
+                let is_win11 = os_detail.contains("Windows 11");
+
+                if is_inbox_svc {
+                    inbox_service = Some(format!("{svc}.sys ({prov}, {inf})"));
+                } else if (!is_microsoft && !is_tactrix && (!svc.is_empty() || !prov.is_empty()))
+                    || (!is_microsoft && !is_error && is_win11 && !svc.is_empty())
+                {
+                    // Custom / third-party driver detected (e.g. custom 64-bit signed openport driver,
+                    // re-signed community 64-bit driver healthy on Win11, libusbK, etc.)
+                    custom_driver_info = Some(format!(
+                        "provider='{prov}', service='{svc}', inf='{inf}', version='{ver}'"
+                    ));
+                    if !is_error {
+                        custom_driver_healthy = true;
+                    }
+                } else if is_tactrix || (svc.contains("openport") && prov.is_empty()) {
+                    legacy_tactrix_bound = true;
                 }
-                if svc == "usbser" || svc == "winusb" {
-                    inbox_service = Some(svc.clone());
-                }
-                if status.eq_ignore_ascii_case("Error") || (!prob.is_empty() && prob != "0") {
+
+                if is_error {
                     blocked_code = Some(if prob.is_empty() {
                         status.to_string()
                     } else {
@@ -211,7 +239,11 @@ Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
     }
 
     // Fallback pnputil scan if PowerShell Get-PnpDevice returned nothing
-    if blocked_code.is_none() && !legacy_openport_bound && inbox_service.is_none() {
+    if blocked_code.is_none()
+        && !legacy_tactrix_bound
+        && inbox_service.is_none()
+        && custom_driver_info.is_none()
+    {
         if let Ok(out) = Command::new("pnputil")
             .args(["/enum-devices", "/connected", "/instanceid"])
             .output()
@@ -221,7 +253,7 @@ Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
                 let upper = block.to_ascii_uppercase();
                 if upper.contains("VID_0403&PID_CC4D") || upper.contains("VID_0403&PID_CC4C") {
                     if upper.contains("OPENPORT") || upper.contains("TACTRIX") {
-                        legacy_openport_bound = true;
+                        legacy_tactrix_bound = true;
                     }
                     if upper.contains("PROBLEM")
                         || upper.contains("CODE 39")
@@ -235,6 +267,36 @@ Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
         }
     }
 
+    if let Some(ref custom) = custom_driver_info {
+        if let Some(ref code) = blocked_code {
+            checks.push(DoctorCheck {
+                name: "win_custom_driver".into(),
+                status: "warn".into(),
+                detail: format!("Custom/third-party driver detected ({custom}) but blocked with {code}. Will NOT be removed automatically."),
+            });
+            recommendations.push(
+                "A custom/third-party OpenPort 2.0 driver is installed. To switch to Microsoft inbox `usbser.sys` while automatically backing up your custom driver (reversible via `openport2 setup --mode restore --apply`), run: `openport2 setup --mode usbser --apply --allow-custom-driver`.".into(),
+            );
+        } else if custom_driver_healthy && (serial_count > 0 || usb_count > 0 || tactrix_count > 0)
+        {
+            checks.push(DoctorCheck {
+                name: "win_custom_driver".into(),
+                status: "ok".into(),
+                detail: format!("Healthy custom/third-party driver detected ({custom}) and directly accessible by openport2 — keeping it untouched."),
+            });
+        } else {
+            checks.push(DoctorCheck {
+                name: "win_custom_driver".into(),
+                status: "warn".into(),
+                detail: format!("Healthy custom/third-party driver detected ({custom}), but openport2 cannot open its interface directly. Leaving it untouched by default."),
+            });
+            recommendations.push(
+                "Keep your custom driver as-is, OR switch temporarily to Microsoft inbox `usbser.sys` with automatic full backup: `openport2 setup --mode usbser --apply --allow-custom-driver` (restore anytime with `openport2 setup --mode restore --apply`).".into(),
+            );
+        }
+        return;
+    }
+
     if let Some(code) = blocked_code {
         checks.push(DoctorCheck {
             name: "win_driver_policy".into(),
@@ -244,7 +306,7 @@ Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
             ),
         });
         recommendations.push(
-            "Keep Secure Boot & Core Isolation ON! Run `openport2 setup --mode usbser --apply` (auto-removes blocked `openport.sys` and switches onto Microsoft inbox `usbser.sys`), OR bind Microsoft inbox `winusb.sys` via Zadig (for CC4C with SD card, bind Interface 0 only so microSD keeps working).".into(),
+            "Keep Secure Boot & Core Isolation ON! Run `openport2 setup --mode usbser --apply` (automatically backs up the old driver package first, then switches onto Microsoft inbox `usbser.sys`; restore anytime with `openport2 setup --mode restore --apply`).".into(),
         );
     } else if serial_count > 0 || usb_count > 0 {
         let drv = inbox_service.unwrap_or_else(|| "usbser.sys / winusb.sys".into());
@@ -255,7 +317,7 @@ Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
                 "OpenPort 2.0 is active via Microsoft inbox driver ({drv}) — {os_detail} Secure Boot & HVCI compatible."
             ),
         });
-    } else if tactrix_count > 0 || legacy_openport_bound {
+    } else if tactrix_count > 0 || legacy_tactrix_bound {
         checks.push(DoctorCheck {
             name: "win_driver_policy".into(),
             status: "ok".into(),
@@ -268,7 +330,7 @@ Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
             name: "win_driver_policy".into(),
             status: "ok".into(),
             detail: format!(
-                "No blocked OpenPort 2.0 kernel driver detected. {os_detail} will work with inbox `usbser.sys`, `winusb.sys`, or original `openport.sys`."
+                "No blocked OpenPort 2.0 kernel driver detected. {os_detail} will work with inbox `usbser.sys`, `winusb.sys`, or original/custom `openport.sys`."
             ),
         });
     }
@@ -376,31 +438,65 @@ DeviceNameWithSD = "Tactrix OpenPort 2.0 Interface 0 (Direct WinUSB)"
 "#
 }
 
-/// PowerShell remediation helper script for Windows 10 & Windows 11 users hitting Code 39/52
-/// or proprietary `openport.sys` bindings.
+/// PowerShell remediation helper script for Windows 10 & Windows 11 users hitting Code 39/52.
 ///
-/// Locale-independent: removes all legacy Tactrix/OpenPort `oem*.inf` driver packages from the
-/// driver store, removes stuck PnP nodes (leaving `MI_02` microSD storage intact), and
-/// triggers PnP rescan so Windows 10/11 binds Microsoft's inbox `usbser.sys` automatically.
+/// Safety guarantees:
+/// 1. Detects custom/third-party drivers (non-Microsoft, non-Tactrix, or healthy custom 64-bit
+///    re-signed drivers on Windows 11) and STOPS by default unless `-AllowCustomDriver` is set.
+/// 2. Exports a full restorable backup of every removed driver package (`pnputil /export-driver`)
+///    into `%ProgramData%\openport2\driver-backup\<timestamp>\` before removing it.
+/// 3. Removes stuck PnP nodes (preserving `MI_02` microSD storage) and rescans for inbox `usbser.sys`.
 pub fn windows_switch_to_usbser_ps1() -> &'static str {
     r#"#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-  Switches Tactrix OpenPort 2.0 off legacy/blocked `openport.sys` (Code 39 / Code 52)
-  onto Microsoft's inbox `usbser.sys` CDC-ACM serial driver on Windows 10 and Windows 11.
-  Secure Boot and Core Isolation (HVCI) remain ENABLED.
+  Safely switches Tactrix OpenPort 2.0 onto Microsoft's inbox usbser.sys on Windows 10/11.
+  - Stops automatically if a custom/third-party driver is detected (unless -AllowCustomDriver is passed).
+  - Always exports a full restorable driver backup to %ProgramData%\openport2\driver-backup\ first!
+  - Secure Boot and Core Isolation (HVCI) remain ENABLED.
 #>
+param(
+    [switch]$AllowCustomDriver
+)
 $ErrorActionPreference = 'Continue'
 
 $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
 $build = [int]($cv.CurrentBuildNumber)
-$osName = if ($build -ge 22000) { "Windows 11" } elseif ($build -ge 10240) { "Windows 10" } else { "Windows (build $build)" }
+$isWin11 = ($build -ge 22000)
+$osName = if ($isWin11) { "Windows 11" } elseif ($build -ge 10240) { "Windows 10" } else { "Windows (build $build)" }
 Write-Host "[openport2] Detected $osName (build $build)"
 
-Write-Host "[openport2] 1/3 Scanning Windows driver store for legacy Tactrix / OpenPort packages..."
-$oems = New-Object System.Collections.Generic.HashSet[string]
+# Step 0: Guard against clobbering custom/third-party 64-bit drivers unless explicitly allowed.
+$boundInfs = New-Object System.Collections.Generic.HashSet[string]
+$customFound = @()
+Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
+    ($_.InstanceId -match 'VID_0403&PID_CC4[CD]') -and ($_.InstanceId -notmatch 'MI_02')
+} | ForEach-Object {
+    $id   = $_.InstanceId
+    $prov = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverProvider' -ErrorAction SilentlyContinue).Data
+    $svc  = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_Service' -ErrorAction SilentlyContinue).Data
+    $inf  = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverInfPath' -ErrorAction SilentlyContinue).Data
+    $ver  = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverVersion' -ErrorAction SilentlyContinue).Data
+    $prob = (Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_ProblemCode' -ErrorAction SilentlyContinue).Data
+    if ($inf -match '(?i)^oem\d+\.inf$') { [void]$boundInfs.Add($inf.ToLower()) }
+    $isMs = ($prov -match '(?i)microsoft') -or ($svc -match '(?i)^(usbser|winusb)$')
+    $isTactrix = ($prov -match '(?i)tactrix')
+    $isHealthy = ($_.Status -eq 'OK') -and (-not $prob -or "$prob" -eq '0')
+    $isCustom = (-not $isMs -and -not $isTactrix -and ($prov -or $svc)) -or (-not $isMs -and $isWin11 -and $isHealthy -and $svc)
+    if ($isCustom) {
+        $customFound += "Provider='$prov', Service='$svc', INF='$inf', Version='$ver', Status=$($_.Status)"
+    }
+}
 
-# Method A: Locale-independent Get-WindowsDriver (works on any Windows language)
+if ($customFound.Count -gt 0 -and -not $AllowCustomDriver) {
+    Write-Error ("[openport2] STOPPED: Custom/third-party OpenPort 2.0 driver detected:`n  " + ($customFound -join "`n  ") + "`nLeaving it untouched! To switch to inbox usbser.sys while keeping a full restorable backup, re-run with --allow-custom-driver (restore anytime with 'openport2 setup --mode restore --apply').")
+    exit 2
+}
+
+Write-Host "[openport2] 1/4 Scanning Windows driver store for OpenPort / Tactrix packages..."
+$oems = New-Object System.Collections.Generic.HashSet[string]
+foreach ($bInf in $boundInfs) { [void]$oems.Add($bInf) }
+
 try {
     Get-WindowsDriver -Online -ErrorAction Stop | Where-Object {
         $_.OriginalFileName -match 'openport|op20|tactrix' -or $_.ProviderName -match 'tactrix'
@@ -409,7 +505,6 @@ try {
     }
 } catch { }
 
-# Method B: Locale-independent pnputil block scan
 $drivers = (pnputil /enum-drivers | Out-String)
 foreach ($block in ($drivers -split "(\r?\n){2,}")) {
     if ($block -match '(?i)openport|tactrix|op20pt' -and $block -match '(?i)\b(oem\d+\.inf)\b') {
@@ -417,16 +512,35 @@ foreach ($block in ($drivers -split "(\r?\n){2,}")) {
     }
 }
 
-if ($oems.Count -eq 0) {
-    Write-Host "[openport2] No legacy Tactrix/OpenPort oem*.inf packages found in driver store."
-} else {
+# Step 2: Export full restorable backup of every driver package BEFORE removing it!
+if ($oems.Count -gt 0) {
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    $backupRoot = Join-Path $env:ProgramData "openport2\driver-backup\$stamp"
+    New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
+    Write-Host "[openport2] 2/4 Backing up $($oems.Count) driver package(s) to $backupRoot ..."
     foreach ($oem in $oems) {
-        Write-Host "[openport2] Removing legacy driver package $oem ..."
+        $sub = Join-Path $backupRoot ($oem -replace '\.inf$','')
+        New-Item -ItemType Directory -Force -Path $sub | Out-Null
+        pnputil /export-driver $oem $sub | Out-Null
+    }
+    @{
+        timestamp = $stamp
+        os        = $osName
+        build     = $build
+        packages  = @($oems)
+        custom    = $customFound
+    } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $backupRoot "manifest.json")
+    Write-Host "[openport2] Backup saved! Restore anytime with: openport2 setup --mode restore --apply"
+
+    foreach ($oem in $oems) {
+        Write-Host "[openport2] Removing driver package $oem from active store..."
         pnputil /delete-driver $oem /uninstall /force
     }
+} else {
+    Write-Host "[openport2] 2/4 No legacy Tactrix/OpenPort oem*.inf packages found in driver store."
 }
 
-Write-Host "[openport2] 2/3 Removing stuck OpenPort 2.0 PnP nodes (preserving MI_02 microSD)..."
+Write-Host "[openport2] 3/4 Removing stuck OpenPort 2.0 PnP nodes (preserving MI_02 microSD)..."
 Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object {
     ($_.InstanceId -match 'VID_0403&PID_CC4[CD]') -and ($_.InstanceId -notmatch 'MI_02')
 } | ForEach-Object {
@@ -434,14 +548,61 @@ Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object {
     pnputil /remove-device $_.InstanceId
 }
 
-Write-Host "[openport2] 3/3 Rescanning Plug-and-Play USB devices..."
+Write-Host "[openport2] 4/4 Rescanning Plug-and-Play USB devices..."
 pnputil /scan-devices | Out-Null
 Start-Sleep -Seconds 2
 
-Write-Host "[openport2] Current OpenPort 2.0 PnP status:"
 Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VID_0403&PID_CC4[CD]' } |
     Format-Table Status, Class, FriendlyName, InstanceId -AutoSize
+Write-Host "[openport2] Done! $osName is now using Microsoft inbox usbser.sys (COM port)."
+"#
+}
 
-Write-Host "[openport2] Done! Windows $osName will use Microsoft inbox usbser.sys (COM port)."
+/// PowerShell script to restore the most recently backed-up OpenPort 2.0 driver (custom 64-bit or original Tactrix)
+/// from `%ProgramData%\openport2\driver-backup\` (with fallback to `%LOCALAPPDATA%\openport2\driver-backup\`).
+pub fn windows_restore_driver_ps1() -> &'static str {
+    r#"#Requires -RunAsAdministrator
+<#
+.SYNOPSIS
+  Restores the most recently backed-up OpenPort 2.0 driver package (original Tactrix or custom 64-bit)
+  from %ProgramData%\openport2\driver-backup\.
+#>
+$ErrorActionPreference = 'Stop'
+
+$candidates = @(
+    (Join-Path $env:ProgramData "openport2\driver-backup"),
+    (Join-Path $env:LOCALAPPDATA "openport2\driver-backup")
+)
+$backupBase = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $backupBase) {
+    Write-Error "[openport2] No driver backup found in %ProgramData%\openport2\driver-backup"
+    exit 1
+}
+
+$latest = Get-ChildItem -Path $backupBase -Directory | Sort-Object Name -Descending | Select-Object -First 1
+if (-not $latest) {
+    Write-Error "[openport2] No driver backup snapshots found inside $backupBase"
+    exit 1
+}
+
+Write-Host "[openport2] Restoring driver backup from $($latest.FullName) ..."
+$infs = Get-ChildItem -Path $latest.FullName -Filter "*.inf" -Recurse
+if ($infs.Count -eq 0) {
+    Write-Error "[openport2] No .inf files found in backup $($latest.FullName)"
+    exit 1
+}
+
+foreach ($inf in $infs) {
+    Write-Host "[openport2] Re-installing $($inf.Name) ..."
+    pnputil /add-driver $inf.FullName /install
+}
+
+Write-Host "[openport2] Rescanning Plug-and-Play USB devices..."
+pnputil /scan-devices | Out-Null
+Start-Sleep -Seconds 2
+
+Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VID_0403&PID_CC4[CD]' } |
+    Format-Table Status, Class, FriendlyName, InstanceId -AutoSize
+Write-Host "[openport2] Driver restore complete! Unplug/replug once if needed, then verify with: openport2 doctor"
 "#
 }

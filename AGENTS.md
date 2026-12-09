@@ -153,3 +153,5 @@ Discover dynamically anytime with `openport2 --json addon list`.
 
 - **Run full self-test**: `openport2 --json selftest --offline` (or `selftest --hardware` when cable is plugged in).
 - **Capture exact wire bytes** for bug reports or protocol reverse-engineering: pass `--trace session.trace.jsonl` on any command.
+- **Windows driver safety**: `openport2 setup` never disables Secure Boot/HVCI and **stops automatically** if a custom/third-party 64-bit OpenPort 2.0 driver is detected (`win_custom_driver` check). Never pass `--allow-custom-driver` unless the human user explicitly requests switching — and remember that every driver switch exports a full restorable backup to `%ProgramData%\openport2\driver-backup\` that can be reverted anytime via `openport2 setup --mode restore --apply`.
+

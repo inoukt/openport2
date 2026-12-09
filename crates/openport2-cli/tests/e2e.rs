@@ -241,6 +241,16 @@ fn cli_setup_dry_run_and_selftest_offline_pass() {
     assert_eq!(sv["ok"], true);
     assert_eq!(sv["data"]["dry_run"], true);
 
+    let restore = Command::new(bin())
+        .args(["--json", "setup", "--mode", "restore"])
+        .output()
+        .unwrap();
+    assert!(restore.status.success(), "{}", String::from_utf8_lossy(&restore.stderr));
+    let rv: Value = serde_json::from_slice(&restore.stdout).unwrap();
+    assert_eq!(rv["ok"], true);
+    assert_eq!(rv["data"]["dry_run"], true);
+    assert_eq!(rv["data"]["mode"], "restore");
+
     let st = Command::new(bin())
         .args(["--json", "selftest", "--offline"])
         .output()

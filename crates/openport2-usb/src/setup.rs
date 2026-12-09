@@ -1,19 +1,23 @@
 use crate::doctor::{run_doctor, DoctorReport};
 #[cfg(target_os = "windows")]
-use crate::doctor::{windows_switch_to_usbser_ps1, windows_winusb_inf_template};
+use crate::doctor::{
+    windows_restore_driver_ps1, windows_switch_to_usbser_ps1, windows_winusb_inf_template,
+};
 use serde::{Deserialize, Serialize};
 
 /// Driver setup strategy for `openport2 setup`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SetupMode {
-    /// OS-appropriate default: `usbser.sys` on Windows 11, udev rules on Linux, CDC check on macOS.
+    /// OS-appropriate default: `usbser.sys` on Windows 10/11 (only when blocked), udev rules on Linux, CDC check on macOS.
     Auto,
-    /// Windows 11: remove blocked legacy `openport.inf` so inbox `usbser.sys` binds automatically.
+    /// Windows 10/11: back up & remove blocked legacy `openport.inf` so inbox `usbser.sys` binds automatically.
     Usbser,
-    /// Windows 11: bind Microsoft inbox `winusb.sys` for `0403:CC4D` and `0403:CC4C&MI_00`.
+    /// Windows 10/11: stage Microsoft inbox `winusb.sys` INF for `0403:CC4D` and `0403:CC4C&MI_00`.
     WinUsb,
-    /// Undo custom OpenPort2 WinUSB / udev setup.
+    /// Windows 10/11: restore the most recently backed-up driver (custom 64-bit or original Tactrix) from `%ProgramData%\openport2\driver-backup\`.
+    Restore,
+    /// Undo custom OpenPort2 WinUSB / Linux udev setup.
     Undo,
 }
 
@@ -43,18 +47,28 @@ SUBSYSTEM==\"usb\", ATTR{idVendor}==\"0403\", ATTR{idProduct}==\"cc4c\", MODE=\"
 ";
 
 /// Run automated OS-aware setup (or preview actions when `apply = false`).
-pub fn run_setup(mode: SetupMode, apply: bool) -> SetupReport {
+///
+/// On Windows, custom/third-party drivers (such as custom 64-bit drivers) are protected by default
+/// and will stop setup unless `allow_custom_driver` is `true` — and even then, a full restorable
+/// backup is exported via `pnputil /export-driver` before switching.
+pub fn run_setup(mode: SetupMode, apply: bool, allow_custom_driver: bool) -> SetupReport {
     let mut steps = Vec::new();
     let dry_run = !apply;
 
     #[cfg(target_os = "windows")]
-    run_windows_setup(mode, apply, &mut steps);
+    run_windows_setup(mode, apply, allow_custom_driver, &mut steps);
 
     #[cfg(target_os = "linux")]
-    run_linux_setup(mode, apply, &mut steps);
+    {
+        let _ = allow_custom_driver;
+        run_linux_setup(mode, apply, &mut steps);
+    }
 
     #[cfg(target_os = "macos")]
-    run_macos_setup(mode, apply, &mut steps);
+    {
+        let _ = allow_custom_driver;
+        run_macos_setup(mode, apply, &mut steps);
+    }
 
     let doctor_after = run_doctor();
     let ok = !steps.iter().any(|s| s.status == "error");
@@ -70,9 +84,57 @@ pub fn run_setup(mode: SetupMode, apply: bool) -> SetupReport {
 }
 
 #[cfg(target_os = "windows")]
-fn run_windows_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
+fn run_elevated_ps1(script_path: &std::path::Path, extra_args: &[&str]) -> std::io::Result<std::process::Output> {
     use std::process::Command;
 
+    let is_admin = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+        ])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+
+    if is_admin {
+        let mut args = vec![
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            script_path.to_str().unwrap_or_default(),
+        ];
+        args.extend_from_slice(extra_args);
+        Command::new("powershell").args(args).output()
+    } else {
+        let mut ps_arg_list = vec![
+            "'-NoProfile'".to_string(),
+            "'-ExecutionPolicy'".to_string(),
+            "'Bypass'".to_string(),
+            "'-File'".to_string(),
+            format!("'{}'", script_path.display().to_string().replace('\'', "''")),
+        ];
+        for a in extra_args {
+            ps_arg_list.push(format!("'{}'", a.replace('\'', "''")));
+        }
+        let elev_cmd = format!(
+            "$p = Start-Process powershell -ArgumentList {} -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+            ps_arg_list.join(",")
+        );
+        Command::new("powershell")
+            .args(["-NoProfile", "-Command", &elev_cmd])
+            .output()
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn run_windows_setup(
+    mode: SetupMode,
+    apply: bool,
+    allow_custom_driver: bool,
+    steps: &mut Vec<SetupStep>,
+) {
     let effective = match mode {
         SetupMode::Auto => SetupMode::Usbser,
         other => other,
@@ -82,9 +144,9 @@ fn run_windows_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
         SetupMode::Usbser | SetupMode::Auto => {
             if !apply {
                 steps.push(SetupStep {
-                    name: "win11_usbser_switch".into(),
+                    name: "win_usbser_switch".into(),
                     status: "planned".into(),
-                    detail: "Would remove blocked legacy Tactrix `openport.inf` via `pnputil /delete-driver` and rescan PnP so Windows 11 binds Microsoft inbox `usbser.sys` automatically (Secure Boot & HVCI stay ON). Re-run with `--apply` in an elevated terminal.".into(),
+                    detail: "Would check for custom/third-party drivers (stops if found unless --allow-custom-driver), export a full driver backup to %ProgramData%\\openport2\\driver-backup\\, remove blocked legacy Tactrix `openport.inf`, and rescan PnP for Microsoft inbox `usbser.sys`. Re-run with `--apply`.".into(),
                 });
                 return;
             }
@@ -97,47 +159,33 @@ fn run_windows_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
                 });
                 return;
             }
-            // Check if current process is elevated; if not, launch elevated PowerShell automatically via UAC.
-            let is_admin = Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
-                ])
-                .output()
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("true"))
-                .unwrap_or(false);
-
-            let run_result = if is_admin {
-                Command::new("powershell")
-                    .args([
-                        "-NoProfile",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-File",
-                        script_path.to_str().unwrap_or_default(),
-                    ])
-                    .output()
+            let extra: &[&str] = if allow_custom_driver {
+                &["-AllowCustomDriver"]
             } else {
-                let elev_cmd = format!(
-                    "$p = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{}' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
-                    script_path.display().to_string().replace('\'', "''")
-                );
-                Command::new("powershell")
-                    .args(["-NoProfile", "-Command", &elev_cmd])
-                    .output()
+                &[]
             };
-
-            match run_result {
+            match run_elevated_ps1(&script_path, extra) {
                 Ok(out) if out.status.success() => {
                     let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
                     steps.push(SetupStep {
                         name: "win_usbser_switch".into(),
                         status: "ok".into(),
                         detail: if msg.is_empty() {
-                            "Removed legacy Tactrix/OpenPort driver packages and rescanned PnP for Microsoft inbox usbser.sys (elevated).".into()
+                            "Backed up previous driver to %ProgramData%\\openport2\\driver-backup\\ and switched to Microsoft inbox usbser.sys (restore anytime with `openport2 setup --mode restore --apply`).".into()
                         } else {
                             msg
+                        },
+                    });
+                }
+                Ok(out) if out.status.code() == Some(2) => {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    steps.push(SetupStep {
+                        name: "win_custom_driver_guard".into(),
+                        status: "error".into(),
+                        detail: if err.is_empty() {
+                            "STOPPED: Custom/third-party OpenPort 2.0 driver detected and left untouched. Re-run with `--allow-custom-driver` to switch with automatic full backup (reversible via `--mode restore --apply`).".into()
+                        } else {
+                            err
                         },
                     });
                 }
@@ -146,14 +194,61 @@ fn run_windows_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
                     steps.push(SetupStep {
                         name: "win_usbser_switch".into(),
                         status: "error".into(),
-                        detail: format!(
-                            "Windows driver switch failed (UAC cancelled or error): {err}"
-                        ),
+                        detail: format!("Windows driver switch failed (UAC cancelled or error): {err}"),
                     });
                 }
                 Err(e) => {
                     steps.push(SetupStep {
                         name: "win_usbser_switch".into(),
+                        status: "error".into(),
+                        detail: format!("failed to launch PowerShell: {e}"),
+                    });
+                }
+            }
+            let _ = std::fs::remove_file(&script_path);
+        }
+        SetupMode::Restore => {
+            if !apply {
+                steps.push(SetupStep {
+                    name: "win_driver_restore".into(),
+                    status: "planned".into(),
+                    detail: "Would restore the most recent OpenPort 2.0 driver backup (original Tactrix or custom 64-bit) from %ProgramData%\\openport2\\driver-backup\\ via `pnputil /add-driver /install`. Re-run with `--apply`.".into(),
+                });
+                return;
+            }
+            let script_path = std::env::temp_dir().join("openport2_restore_driver.ps1");
+            if let Err(e) = std::fs::write(&script_path, windows_restore_driver_ps1()) {
+                steps.push(SetupStep {
+                    name: "write_script".into(),
+                    status: "error".into(),
+                    detail: format!("failed writing restore script: {e}"),
+                });
+                return;
+            }
+            match run_elevated_ps1(&script_path, &[]) {
+                Ok(out) if out.status.success() => {
+                    let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    steps.push(SetupStep {
+                        name: "win_driver_restore".into(),
+                        status: "ok".into(),
+                        detail: if msg.is_empty() {
+                            "Restored backed-up driver package and rescanned PnP devices.".into()
+                        } else {
+                            msg
+                        },
+                    });
+                }
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    steps.push(SetupStep {
+                        name: "win_driver_restore".into(),
+                        status: "error".into(),
+                        detail: format!("Driver restore failed: {err}"),
+                    });
+                }
+                Err(e) => {
+                    steps.push(SetupStep {
+                        name: "win_driver_restore".into(),
                         status: "error".into(),
                         detail: format!("failed to launch PowerShell: {e}"),
                     });
@@ -170,7 +265,7 @@ fn run_windows_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
             let inf_path = dir.join("openport2_winusb.inf");
             if !apply {
                 steps.push(SetupStep {
-                    name: "win11_winusb_inf".into(),
+                    name: "win_winusb_inf".into(),
                     status: "planned".into(),
                     detail: format!(
                         "Would stage Microsoft inbox WinUSB INF at {} (covers 0403:CC4D & 0403:CC4C&MI_00, preserves microSD MI_02). Re-run with `--apply`.",
@@ -181,7 +276,7 @@ fn run_windows_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
             }
             if let Err(e) = std::fs::create_dir_all(&dir) {
                 steps.push(SetupStep {
-                    name: "win11_winusb_inf".into(),
+                    name: "win_winusb_inf".into(),
                     status: "error".into(),
                     detail: format!("create driver dir: {e}"),
                 });
@@ -189,26 +284,26 @@ fn run_windows_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
             }
             if let Err(e) = std::fs::write(&inf_path, windows_winusb_inf_template()) {
                 steps.push(SetupStep {
-                    name: "win11_winusb_inf".into(),
+                    name: "win_winusb_inf".into(),
                     status: "error".into(),
                     detail: format!("write INF: {e}"),
                 });
                 return;
             }
             steps.push(SetupStep {
-                name: "win11_winusb_inf".into(),
+                name: "win_winusb_inf".into(),
                 status: "ok".into(),
                 detail: format!(
-                    "Staged WinUSB INF at {}. Install via Zadig (select WinUSB for 0403:CC4D or 0403:CC4C Interface 0) or sign/install with pnputil.",
+                    "Staged WinUSB INF at {}. Install via Zadig (select WinUSB for 0403:CC4D or 0403:CC4C Interface 0) or pnputil.",
                     inf_path.display()
                 ),
             });
         }
         SetupMode::Undo => {
             steps.push(SetupStep {
-                name: "win11_undo".into(),
+                name: "win_undo".into(),
                 status: if apply { "ok" } else { "planned" }.into(),
-                detail: "Run `pnputil /enum-drivers` and remove any custom `openport2_winusb.inf` OEM package, then `pnputil /scan-devices`.".into(),
+                detail: "Run `openport2 setup --mode restore --apply` to restore your backed-up Tactrix or custom 64-bit driver package.".into(),
             });
         }
     }
@@ -221,7 +316,7 @@ fn run_linux_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
 
     let rule_path = Path::new("/etc/udev/rules.d/70-openport2.rules");
     match mode {
-        SetupMode::Undo => {
+        SetupMode::Undo | SetupMode::Restore => {
             if !apply {
                 steps.push(SetupStep {
                     name: "linux_udev_remove".into(),
@@ -283,7 +378,6 @@ fn run_linux_setup(mode: SetupMode, apply: bool, steps: &mut Vec<SetupStep>) {
                 return;
             }
 
-            // Try direct write (if root), else use `sudo tee`.
             let write_ok = if std::fs::write(rule_path, LINUX_UDEV_RULE).is_ok() {
                 true
             } else {

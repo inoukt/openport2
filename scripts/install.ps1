@@ -57,15 +57,20 @@ $doc = (& $DestExe --json doctor | Out-String) | ConvertFrom-Json
 & $DestExe doctor
 
 $needsFix = $false
+$customDetected = $false
 if ($doc.ok -and $doc.data.checks) {
     foreach ($c in $doc.data.checks) {
+        if ($c.name -eq "win_custom_driver") { $customDetected = $true }
         if (($c.name -eq "win_driver_policy" -or $c.name -eq "win11_driver_policy") -and ($c.status -eq "error")) {
             $needsFix = $true
         }
     }
 }
-if ($needsFix) {
-    Write-Host "`n==> Blocked/legacy Tactrix driver detected — switching automatically to Microsoft inbox $driverMode..." -ForegroundColor Yellow
+if ($customDetected) {
+    Write-Host "`n==> Custom/third-party OpenPort 2.0 driver detected — leaving it untouched." -ForegroundColor Yellow
+    Write-Host "    (To switch with full automatic backup, run: openport2 setup --mode usbser --apply --allow-custom-driver)" -ForegroundColor DarkGray
+} elseif ($needsFix) {
+    Write-Host "`n==> Blocked legacy Tactrix driver detected — backing up & switching to Microsoft inbox $driverMode..." -ForegroundColor Yellow
     & $DestExe setup --mode $driverMode --apply
     Start-Sleep -Seconds 2
     & $DestExe doctor

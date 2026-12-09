@@ -102,14 +102,17 @@ enum Commands {
     Probe,
     /// Diagnose Windows 11 Code 39 / HVCI / inbox drivers, Linux udev, and macOS CDC status
     Doctor,
-    /// Automated OS-aware driver/udev setup (dry-run by default; pass --apply to execute)
+    /// Automated OS-aware driver/udev setup (dry-run by default; backs up Windows drivers before switching)
     Setup {
-        /// Setup mode: auto (default), usbser (Win11 inbox COM), winusb (Win11 inbox WinUSB), or undo
+        /// Setup mode: auto, usbser (Win10/11 inbox COM), winusb, restore (reinstall backed-up driver), or undo
         #[arg(long, default_value = "auto")]
         mode: String,
         /// Apply system driver/udev changes (omitting performs safe dry-run preview)
         #[arg(long)]
         apply: bool,
+        /// Explicitly allow switching away from a detected custom/third-party 64-bit driver (exports full backup first)
+        #[arg(long)]
+        allow_custom_driver: bool,
     },
     /// Automated end-to-end self-test suite (offline virtual ECUs + optional live hardware check)
     Selftest {
@@ -614,19 +617,24 @@ fn run(cli: &Cli, registry: &AddonRegistry) -> Result<()> {
             });
             Ok(())
         }
-        Commands::Setup { mode, apply } => {
+        Commands::Setup {
+            mode,
+            apply,
+            allow_custom_driver,
+        } => {
             let setup_mode = match mode.to_ascii_lowercase().as_str() {
                 "auto" => SetupMode::Auto,
                 "usbser" => SetupMode::Usbser,
                 "winusb" => SetupMode::WinUsb,
+                "restore" => SetupMode::Restore,
                 "undo" => SetupMode::Undo,
                 other => {
                     return Err(OpenPortError::InvalidArgument(format!(
-                        "unknown setup mode `{other}` (expected: auto, usbser, winusb, undo)"
+                        "unknown setup mode `{other}` (expected: auto, usbser, winusb, restore, undo)"
                     )))
                 }
             };
-            let report = run_setup(setup_mode, *apply);
+            let report = run_setup(setup_mode, *apply, *allow_custom_driver);
             let val = serde_json::to_value(&report).unwrap();
             emit_ok(cli, val, |_| {
                 println!(

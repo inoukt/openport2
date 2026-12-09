@@ -12,8 +12,8 @@ pub use discovery::{
     discover_all, discover_serial, discover_usb_bulk, is_openport2_vid_pid, DiscoveredDevice,
 };
 pub use doctor::{
-    run_doctor, windows_switch_to_usbser_ps1, windows_winusb_inf_template, DoctorCheck,
-    DoctorReport,
+    run_doctor, windows_restore_driver_ps1, windows_switch_to_usbser_ps1,
+    windows_winusb_inf_template, DoctorCheck, DoctorReport,
 };
 pub use serial::CdcSerialTransport;
 pub use setup::{run_setup, SetupMode, SetupReport, SetupStep, LINUX_UDEV_RULE};
